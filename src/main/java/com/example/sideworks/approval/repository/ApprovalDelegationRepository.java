@@ -33,6 +33,12 @@ public interface ApprovalDelegationRepository extends JpaRepository<ApprovalDele
     List<ApprovalDelegation> findActiveForUpdate(@Param("delegatorId") Long delegatorId,
                                                  @Param("today") LocalDate today);
 
+    // 처리 전 사전 검사 전용 비잠금 조회: 오늘 유효한 위임의 대결자 ID만 읽는다. 최종 판단은 잠금 뒤 findActiveForUpdate가 한다.
+    @Query("select d.delegatee.userId from ApprovalDelegation d where d.delegator.userId in :delegatorIds "
+            + "and d.canceledAt is null and d.startDate <= :today and d.endDate >= :today")
+    List<Long> findActiveDelegateeIds(@Param("delegatorIds") java.util.Collection<Long> delegatorIds,
+                                      @Param("today") LocalDate today);
+
     @EntityGraph(attributePaths = {"delegator", "delegatee", "creator"})
     List<ApprovalDelegation> findByDelegator_UserIdOrderByStartDateDescApprovalDelegationIdDesc(Long delegatorId);
 }

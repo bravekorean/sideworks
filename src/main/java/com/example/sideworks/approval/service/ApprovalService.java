@@ -213,7 +213,8 @@ public class ApprovalService {
     }
 
     /**
-     * 휴가 문서에서 요청자가 현재 단계 이후 어느 결재선의 처리자도 될 수 없으면 잠금 없이 거절한다.
+     * 휴가 문서에서 요청자가 현재 단계 이후 결재선의 처리 후보(원 결재자 또는 오늘 유효한 위임의 대결자)가 아니면
+     * 잠금 없이 거절한다. 위임 행도 잠그지 않는다.
      * 현재 단계만 보지 않는 이유: 앞 단계 승인이 커밋되기 직전에 다음 단계 결재자가 보낸 요청은 문서 잠금을 기다린 뒤
      * 처리돼야 한다. 최종 판단(현재 단계·대결 기간·결재선 상태)은 잠금 뒤 업무 트랜잭션에서 다시 한다.
      */
@@ -222,11 +223,16 @@ public class ApprovalService {
         Approval approval = approvalRepository.findById(approvalId).orElse(null);
         if (approval == null || !approval.changesLeaveBalance() || !approval.isInProgress() || approval.getCurrentStep() == null) return;
         Long actorId = findUserByLoginId(loginId).getUserId();
-        LocalDate today = LocalDate.now(clock);
-        boolean possible = approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(approvalId).stream()
+        List<Long> remainingApproverIds = approvalLineRepository
+                .findAllByApproval_ApprovalIdOrderByApprovalStepAsc(approvalId).stream()
                 .filter(line -> line.getApprovalStep() >= approval.getCurrentStep())
-                .anyMatch(line -> actorId.equals(delegationService.resolveProcessor(approval, line, today).getUserId()));
-        if (!possible) throw new BusinessException(ErrorCode.APPROVAL_DECISION_FORBIDDEN);
+                .map(line -> line.getApprover().getUserId())
+                .toList();
+        // resolveProcessor는 위임을 잠금 읽기로 확인하므로 여기서는 쓰지 않는다. 원 결재자를 후보에 넣어 두면
+        // 기다리는 사이 위임이 끝나 원 결재자가 다시 처리하게 되는 요청도 잘리지 않는다.
+        if (!delegationService.candidateProcessorIds(remainingApproverIds, LocalDate.now(clock)).contains(actorId)) {
+            throw new BusinessException(ErrorCode.APPROVAL_DECISION_FORBIDDEN);
+        }
     }
 
     private void approveLockedApproval(Long approvalId, String loginId, ApprovalDecisionRequest request) {

@@ -106,6 +106,10 @@ class ApprovalServiceDecisionTest {
         org.mockito.Mockito.lenient().when(delegationService.resolveProcessor(
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenAnswer(invocation -> ((ApprovalLine) invocation.getArgument(1)).getApprover());
+        // 기본 처리 후보는 원 결재자뿐이다.
+        org.mockito.Mockito.lenient().when(delegationService.candidateProcessorIds(
+                        org.mockito.ArgumentMatchers.anyCollection(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> new java.util.HashSet<Long>(invocation.getArgument(0)));
     }
 
     @Test
@@ -233,6 +237,48 @@ class ApprovalServiceDecisionTest {
                 .extracting("errorCode").isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN);
         verify(approvalRepository, never()).findByIdForUpdate(APPROVAL_ID);
         verify(userRepository, never()).lockWriterOfApproval(APPROVAL_ID);
+    }
+
+    @Test
+    void 휴가_문서_사전_검사는_위임을_잠금_읽기로_확인하지_않는다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine currentLine = line(approval, user(ACTOR_ID + 100), 1, ApprovalLineStatus.PENDING);
+        when(userRepository.findByLoginId(LOGIN_ID)).thenReturn(Optional.of(actor));
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(currentLine));
+
+        assertThatThrownBy(() -> approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null))
+                .isInstanceOf(BusinessException.class);
+        // resolveProcessor는 위임을 PESSIMISTIC_READ로 읽으므로 사전 검사에서 호출하면 안 된다.
+        verify(delegationService, never()).resolveProcessor(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(delegationService).candidateProcessorIds(java.util.List.of(ACTOR_ID + 100),
+                java.time.LocalDate.of(2026, 11, 28));
+    }
+
+    @Test
+    void 휴가_문서의_대결자는_사전_검사를_통과한다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        User original = user(ACTOR_ID + 100);
+        ApprovalLine currentLine = line(approval, original, 1, ApprovalLineStatus.PENDING);
+        prepareDecision(actor, approval, currentLine);
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(currentLine));
+        when(delegationService.candidateProcessorIds(java.util.List.of(ACTOR_ID + 100),
+                java.time.LocalDate.of(2026, 11, 28))).thenReturn(java.util.Set.of(ACTOR_ID + 100, ACTOR_ID));
+        when(delegationService.resolveProcessor(approval, currentLine, java.time.LocalDate.of(2026, 11, 28)))
+                .thenReturn(actor);
+
+        approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null);
+
+        verify(userRepository).lockWriterOfApproval(APPROVAL_ID);
+        assertThat(currentLine.getApprovalStatus()).isEqualTo(ApprovalLineStatus.APPROVED);
     }
 
     @Test

@@ -3,10 +3,12 @@ package com.example.sideworks;
 import com.example.sideworks.approval.dto.ApprovalDecisionRequest;
 import com.example.sideworks.approval.dto.ApprovalTerminateRequest;
 import com.example.sideworks.approval.entity.Approval;
+import com.example.sideworks.approval.entity.ApprovalDelegation;
 import com.example.sideworks.approval.entity.ApprovalDocumentType;
 import com.example.sideworks.approval.entity.ApprovalLine;
 import com.example.sideworks.approval.entity.ApprovalLineStatus;
 import com.example.sideworks.approval.entity.ApprovalStatus;
+import com.example.sideworks.approval.repository.ApprovalDelegationRepository;
 import com.example.sideworks.approval.repository.ApprovalDocumentTypeRepository;
 import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
@@ -88,6 +90,7 @@ class LockContentionIntegrationTest {
     @Autowired ApprovalService approvalService;
     @Autowired AnnualLeaveBalanceRepository balances;
     @Autowired AnnualLeaveHistoryRepository leaveHistories;
+    @Autowired ApprovalDelegationRepository delegations;
     @Autowired LeaveRequestService leaveRequestService;
     @Autowired Clock clock;
     @MockitoSpyBean ApprovalNotificationWorkflow notificationWorkflow;
@@ -357,6 +360,38 @@ class LockContentionIntegrationTest {
                     // 실제 결재자는 잔액을 최신 값으로 읽기 위해 작성자 잠금을 기다린다.
                     assertLockTimeout("leave approver waits for writer",
                             () -> approve(approvalId, "forbidden-leave-approver"));
+                });
+
+        assertThat(approvals.findById(approvalId).orElseThrow().getApprovalStatus())
+                .isEqualTo(ApprovalStatus.IN_PROGRESS);
+        assertThat(count("select count(*) from approval_historytbl where approval_id = ? and action_type = 'APPROVED'",
+                approvalId)).isZero();
+    }
+
+    @Test
+    void forbiddenLeaveApprovalDoesNotWaitForDelegationLock() throws Exception {
+        LeaveFixture fixture = createLeaveFixture("delegation-lock-owner", "delegation-lock-approver");
+        LocalDate today = LocalDate.now(clock);
+        Long approverId = transactions.execute(ignored -> {
+            User approver = users.findByLoginId("delegation-lock-approver").orElseThrow();
+            User delegatee = createUser("delegation-lock-delegatee");
+            createUser("delegation-lock-outsider");
+            delegations.save(ApprovalDelegation.create(approver, delegatee, today, today.plusDays(30), approver));
+            return approver.getUserId();
+        });
+        Long approvalId = leaveRequestService.submit("delegation-lock-owner", fixture.input(), List.of());
+
+        // 위임 수정·취소 트랜잭션이 결재자의 위임 행을 쥔 상황이다.
+        whileHoldingLock(
+                () -> assertThat(delegations.findOverlappingForUpdate(approverId, today, today)).hasSize(1),
+                () -> {
+                    // 사전 검사는 위임을 잠금 없이 읽으므로 결재선과 무관한 사용자는 바로 권한 오류로 끝나야 한다.
+                    Throwable forbidden = catchThrowable(() -> approve(approvalId, "delegation-lock-outsider"));
+                    assertThat(forbidden).isInstanceOfSatisfying(BusinessException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN));
+                    // 대결자는 사전 검사를 통과하고, 잠금 뒤 위임의 최신 상태를 확인하려고 위임 잠금을 기다린다.
+                    assertLockTimeout("delegatee waits for delegation",
+                            () -> approve(approvalId, "delegation-lock-delegatee"));
                 });
 
         assertThat(approvals.findById(approvalId).orElseThrow().getApprovalStatus())

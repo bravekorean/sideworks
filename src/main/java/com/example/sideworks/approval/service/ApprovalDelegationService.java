@@ -115,6 +115,16 @@ public class ApprovalDelegationService {
                         && Objects.equals(line.getProcessedBy().getUserId(), delegateeId)));
     }
 
+    /**
+     * 처리 후보: 원 결재자와 오늘 유효한 위임의 대결자. 잠금 없이 읽으며 대결 불가 조건은 거르지 않는다.
+     * 잠금 전 사전 검사에서 결재선과 무관한 요청만 걸러내는 용도라 후보를 넓게 잡는다. 처리자 확정은 resolveProcessor가 한다.
+     */
+    public java.util.Set<Long> candidateProcessorIds(java.util.Collection<Long> approverIds, LocalDate today) {
+        java.util.Set<Long> candidates = new java.util.HashSet<>(approverIds);
+        if (!approverIds.isEmpty()) candidates.addAll(delegations.findActiveDelegateeIds(approverIds, today));
+        return candidates;
+    }
+
     private Optional<User> activeDelegatee(Long delegatorId, LocalDate today) {
         List<ApprovalDelegation> active = delegations.findActiveForUpdate(delegatorId, today);
         if (active.size() > 1) throw new BusinessException(ErrorCode.DELEGATION_OVERLAP);
