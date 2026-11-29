@@ -13,8 +13,10 @@ import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.approval.service.ApprovalService;
 import com.example.sideworks.leave.dto.LeaveRequestDocumentInput;
 import com.example.sideworks.leave.entity.AnnualLeaveBalance;
+import com.example.sideworks.leave.entity.AnnualLeaveHistory;
 import com.example.sideworks.leave.entity.LeavePeriod;
 import com.example.sideworks.leave.repository.AnnualLeaveBalanceRepository;
+import com.example.sideworks.leave.repository.AnnualLeaveHistoryRepository;
 import com.example.sideworks.leave.service.LeaveRequestService;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
@@ -53,6 +55,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -84,6 +87,7 @@ class LockContentionIntegrationTest {
     @Autowired ApprovalLineRepository lines;
     @Autowired ApprovalService approvalService;
     @Autowired AnnualLeaveBalanceRepository balances;
+    @Autowired AnnualLeaveHistoryRepository leaveHistories;
     @Autowired LeaveRequestService leaveRequestService;
     @Autowired Clock clock;
     @MockitoSpyBean ApprovalNotificationWorkflow notificationWorkflow;
@@ -274,6 +278,65 @@ class LockContentionIntegrationTest {
         assertThat(count("select count(*) from approvaltbl where writer_id = ?", fixture.ownerId())).isEqualTo(1);
         assertThat(count("select count(*) from leave_requesttbl lr join approvaltbl a on a.approval_id = lr.approval_id "
                 + "where a.writer_id = ?", fixture.ownerId())).isEqualTo(1);
+    }
+
+    @Test
+    void sameOwnerLeaveDocumentsFinalApprovedConcurrentlyKeepBalanceAndHistoryConsistent() throws Exception {
+        LocalDate firstDay = LocalDate.now(clock).plusWeeks(2).with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate secondDay = firstDay.plusDays(1);
+        Long ownerId = transactions.execute(ignored -> {
+            User owner = createUser("final-race-owner");
+            createUser("final-race-first-approver");
+            createUser("final-race-second-approver");
+            AnnualLeaveBalance balance = balances.save(
+                    AnnualLeaveBalance.grant(owner, firstDay.getYear(), new BigDecimal("2.0")));
+            leaveHistories.save(AnnualLeaveHistory.grant(balance));
+            insertLeavePolicy(firstDay);
+            return owner.getUserId();
+        });
+        Long firstApprovalId = leaveRequestService.submit("final-race-owner", new LeaveRequestDocumentInput(
+                firstDay, firstDay, LeavePeriod.FULL, "동시 최종 승인 1", userId("final-race-first-approver")),
+                List.of());
+        Long secondApprovalId = leaveRequestService.submit("final-race-owner", new LeaveRequestDocumentInput(
+                secondDay, secondDay, LeavePeriod.FULL, "동시 최종 승인 2", userId("final-race-second-approver")),
+                List.of());
+        holdLeaderInsideApproval(false);
+
+        // 서로 다른 문서이므로 문서 잠금은 겹치지 않는다. 후속 요청은 같은 직원의 사용자 행 잠금을 기다려야 한다.
+        FollowerResult follower = leaderThenFollower("usertbl",
+                () -> approve(firstApprovalId, "final-race-first-approver"),
+                () -> approve(secondApprovalId, "final-race-second-approver"));
+
+        assertThat(follower.leaderFailure()).isNull();
+        assertFollowerWaitedForLeader(follower);
+        // 잔액 2.0일에서 1.0일씩 두 건을 쓰므로 둘 다 승인돼야 한다.
+        assertThat(follower.failure()).isNull();
+        for (Long approvalId : List.of(firstApprovalId, secondApprovalId)) {
+            assertThat(approvals.findById(approvalId).orElseThrow().getApprovalStatus())
+                    .isEqualTo(ApprovalStatus.APPROVED);
+        }
+        AnnualLeaveBalance balance = balances.findByUser_UserIdAndLeaveYear(ownerId, firstDay.getYear()).orElseThrow();
+        assertThat(balance.getRemainingDays()).isEqualByComparingTo("0.0");
+
+        // 이력은 선행 → 후속 순서로 1.0, 0.0을 남기고, 부여량과 증감의 합이 현재 잔액과 같아야 한다.
+        List<Map<String, Object>> uses = jdbc.queryForList("""
+                select h.leave_request_id, h.days_delta, h.balance_after
+                from annual_leave_historytbl h
+                where h.balance_id = ? and h.action_type = 'USE'
+                order by h.annual_leave_history_id
+                """, balance.getAnnualLeaveBalanceId());
+        assertThat(uses).hasSize(2);
+        assertThat(uses).extracting(row -> row.get("leave_request_id")).containsExactly(
+                leaveRequestId(firstApprovalId), leaveRequestId(secondApprovalId));
+        assertThat(uses).extracting(row -> (BigDecimal) row.get("days_delta"))
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("-1.0"), new BigDecimal("-1.0"));
+        assertThat(uses).extracting(row -> (BigDecimal) row.get("balance_after"))
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("1.0"), new BigDecimal("0.0"));
+        assertThat(jdbc.queryForObject(
+                "select sum(days_delta) from annual_leave_historytbl where balance_id = ?",
+                BigDecimal.class, balance.getAnnualLeaveBalanceId())).isEqualByComparingTo(balance.getRemainingDays());
     }
 
     @Test
@@ -660,6 +723,15 @@ class LockContentionIntegrationTest {
                     values (?, ?, ?, now(), now())
                     """, policyId, day.name(), day.getValue() <= 5);
         }
+    }
+
+    private Long userId(String loginId) {
+        return users.findByLoginId(loginId).orElseThrow().getUserId();
+    }
+
+    private Long leaveRequestId(Long approvalId) {
+        return jdbc.queryForObject("select leave_request_id from leave_requesttbl where approval_id = ?",
+                Long.class, approvalId);
     }
 
     private int count(String sql, Object... ids) {

@@ -196,6 +196,35 @@ class ApprovalServiceDecisionTest {
     }
 
     @Test
+    void 휴가_문서_승인은_문서_잠금_다음_일반_조회보다_먼저_작성자를_잠근다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine currentLine = line(approval, actor, 1, ApprovalLineStatus.PENDING);
+        prepareDecision(actor, approval, currentLine);
+
+        approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null);
+
+        // 잠금 읽기는 스냅샷을 만들지 않으므로, 두 잠금이 첫 일반 SELECT(결재자 조회)보다 앞서야 한다.
+        InOrder order = inOrder(approvalRepository, userRepository);
+        order.verify(approvalRepository).findByIdForUpdate(APPROVAL_ID);
+        order.verify(userRepository).lockWriterOfApproval(APPROVAL_ID);
+        order.verify(userRepository).findByLoginId(LOGIN_ID);
+    }
+
+    @Test
+    void 일반_문서_승인은_작성자를_잠그지_않는다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ApprovalLine currentLine = line(approval, actor, 1, ApprovalLineStatus.PENDING);
+        prepareDecision(actor, approval, currentLine);
+
+        approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null);
+
+        verify(userRepository, never()).lockWriterOfApproval(APPROVAL_ID);
+    }
+
+    @Test
     void 진행_중이_아닌_문서는_처리할_수_없다() {
         Approval approval = inProgressApproval();
         ReflectionTestUtils.setField(approval, "approvalStatus", ApprovalStatus.APPROVED);

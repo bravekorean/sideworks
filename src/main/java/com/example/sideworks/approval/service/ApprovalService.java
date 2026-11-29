@@ -208,6 +208,9 @@ public class ApprovalService {
         // 문서 잠금을 첫 SQL로 둔다. REPEATABLE READ는 첫 일반 SELECT에서 스냅샷을 고정하므로,
         // 잠금 전에 다른 행을 읽으면 잠금을 기다린 뒤에도 선행 트랜잭션이 커밋한 결재선 변경을 보지 못한다.
         Approval approval = findApprovalForDecision(approvalId);
+        // 휴가 문서는 연차 잔액 소유자(작성자) 행도 일반 SELECT보다 먼저 잠근다. 같은 직원의 다른 휴가 문서가
+        // 먼저 최종 승인됐다면 그 커밋 이후의 잔액·대기 합계·중복 일자로 판단해야 한다. 잠금 순서는 문서 → 사용자다.
+        if (approval.changesLeaveBalance()) userRepository.lockWriterOfApproval(approvalId);
         User actor = findUserByLoginId(loginId);
         // 문서 잠금을 얻은 뒤의 서버 시각으로 기간과 권한을 판단한다. 잠금을 기다리는 동안 위임이 끝났으면 거부된다.
         LocalDateTime processedAt = LocalDateTime.now(clock);
