@@ -32,6 +32,21 @@ public interface UserRepository extends JpaRepository<User, Long> {
     @Query("select u from User u where u.userId = :userId")
     Optional<User> lockLeaveOwnerById(@Param("userId") Long userId);
 
+    /**
+     * 결재 문서 작성자의 사용자 행을 잠그고 그 ID를 돌려준다. 휴가 문서 결재 처리에서 연차 잔액 소유자를 잠글 때 쓴다.
+     * 엔티티를 읽지 않고 잠금 읽기만 하므로 REPEATABLE READ 스냅샷을 만들지 않는다. 조인한 문서 행도 잠금 대상에
+     * 포함해야 한다. {@code FOR UPDATE OF u}처럼 일부 테이블만 잠그면 나머지 테이블은 일반 읽기가 되어
+     * 사용자 잠금을 기다리기 전에 스냅샷이 고정된다. 문서 행은 호출 전에 이미 같은 트랜잭션이 잠근 행이다.
+     */
+    @Query(nativeQuery = true, value = """
+            select u.user_id
+            from approvaltbl a
+            join usertbl u on u.user_id = a.writer_id
+            where a.approval_id = :approvalId
+            for update
+            """)
+    Optional<Long> lockWriterOfApproval(@Param("approvalId") Long approvalId);
+
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from User u where u.userId = :userId")
     Optional<User> lockDelegator(@Param("userId") Long userId);

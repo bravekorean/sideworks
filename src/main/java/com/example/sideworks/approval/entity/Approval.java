@@ -86,6 +86,15 @@ public class Approval extends BaseTimeEntity {
         this.completedAt = null;
     }
 
+    /**
+     * 최종 승인 때 연차 잔액을 바꾸는 휴가 신청·휴가 취소 문서인지 문서 행만으로 판단한다.
+     * 문서 종류 FK를 따라가면 일반 SELECT가 실행되어 결재 처리의 스냅샷이 잠금보다 먼저 고정된다.
+     */
+    public boolean changesLeaveBalance() {
+        return DocumentBehaviorType.LEAVE_REQUEST.name().equals(legacyDocumentType)
+                || DocumentBehaviorType.LEAVE_CANCELLATION.name().equals(legacyDocumentType);
+    }
+
     public boolean isInProgress() {
         return approvalStatus == ApprovalStatus.IN_PROGRESS;
     }

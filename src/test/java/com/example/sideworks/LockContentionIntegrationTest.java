@@ -3,18 +3,22 @@ package com.example.sideworks;
 import com.example.sideworks.approval.dto.ApprovalDecisionRequest;
 import com.example.sideworks.approval.dto.ApprovalTerminateRequest;
 import com.example.sideworks.approval.entity.Approval;
+import com.example.sideworks.approval.entity.ApprovalDelegation;
 import com.example.sideworks.approval.entity.ApprovalDocumentType;
 import com.example.sideworks.approval.entity.ApprovalLine;
 import com.example.sideworks.approval.entity.ApprovalLineStatus;
 import com.example.sideworks.approval.entity.ApprovalStatus;
+import com.example.sideworks.approval.repository.ApprovalDelegationRepository;
 import com.example.sideworks.approval.repository.ApprovalDocumentTypeRepository;
 import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.approval.service.ApprovalService;
 import com.example.sideworks.leave.dto.LeaveRequestDocumentInput;
 import com.example.sideworks.leave.entity.AnnualLeaveBalance;
+import com.example.sideworks.leave.entity.AnnualLeaveHistory;
 import com.example.sideworks.leave.entity.LeavePeriod;
 import com.example.sideworks.leave.repository.AnnualLeaveBalanceRepository;
+import com.example.sideworks.leave.repository.AnnualLeaveHistoryRepository;
 import com.example.sideworks.leave.service.LeaveRequestService;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
@@ -53,6 +57,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.TemporalAdjusters;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -84,6 +89,8 @@ class LockContentionIntegrationTest {
     @Autowired ApprovalLineRepository lines;
     @Autowired ApprovalService approvalService;
     @Autowired AnnualLeaveBalanceRepository balances;
+    @Autowired AnnualLeaveHistoryRepository leaveHistories;
+    @Autowired ApprovalDelegationRepository delegations;
     @Autowired LeaveRequestService leaveRequestService;
     @Autowired Clock clock;
     @MockitoSpyBean ApprovalNotificationWorkflow notificationWorkflow;
@@ -274,6 +281,123 @@ class LockContentionIntegrationTest {
         assertThat(count("select count(*) from approvaltbl where writer_id = ?", fixture.ownerId())).isEqualTo(1);
         assertThat(count("select count(*) from leave_requesttbl lr join approvaltbl a on a.approval_id = lr.approval_id "
                 + "where a.writer_id = ?", fixture.ownerId())).isEqualTo(1);
+    }
+
+    @Test
+    void sameOwnerLeaveDocumentsFinalApprovedConcurrentlyKeepBalanceAndHistoryConsistent() throws Exception {
+        LocalDate firstDay = LocalDate.now(clock).plusWeeks(2).with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate secondDay = firstDay.plusDays(1);
+        Long ownerId = transactions.execute(ignored -> {
+            User owner = createUser("final-race-owner");
+            createUser("final-race-first-approver");
+            createUser("final-race-second-approver");
+            AnnualLeaveBalance balance = balances.save(
+                    AnnualLeaveBalance.grant(owner, firstDay.getYear(), new BigDecimal("2.0")));
+            leaveHistories.save(AnnualLeaveHistory.grant(balance));
+            insertLeavePolicy(firstDay);
+            return owner.getUserId();
+        });
+        Long firstApprovalId = leaveRequestService.submit("final-race-owner", new LeaveRequestDocumentInput(
+                firstDay, firstDay, LeavePeriod.FULL, "동시 최종 승인 1", userId("final-race-first-approver")),
+                List.of());
+        Long secondApprovalId = leaveRequestService.submit("final-race-owner", new LeaveRequestDocumentInput(
+                secondDay, secondDay, LeavePeriod.FULL, "동시 최종 승인 2", userId("final-race-second-approver")),
+                List.of());
+        holdLeaderInsideApproval(false);
+
+        // 서로 다른 문서이므로 문서 잠금은 겹치지 않는다. 후속 요청은 같은 직원의 사용자 행 잠금을 기다려야 한다.
+        FollowerResult follower = leaderThenFollower("usertbl",
+                () -> approve(firstApprovalId, "final-race-first-approver"),
+                () -> approve(secondApprovalId, "final-race-second-approver"));
+
+        assertThat(follower.leaderFailure()).isNull();
+        assertFollowerWaitedForLeader(follower);
+        // 잔액 2.0일에서 1.0일씩 두 건을 쓰므로 둘 다 승인돼야 한다.
+        assertThat(follower.failure()).isNull();
+        for (Long approvalId : List.of(firstApprovalId, secondApprovalId)) {
+            assertThat(approvals.findById(approvalId).orElseThrow().getApprovalStatus())
+                    .isEqualTo(ApprovalStatus.APPROVED);
+        }
+        AnnualLeaveBalance balance = balances.findByUser_UserIdAndLeaveYear(ownerId, firstDay.getYear()).orElseThrow();
+        assertThat(balance.getRemainingDays()).isEqualByComparingTo("0.0");
+
+        // 이력은 선행 → 후속 순서로 1.0, 0.0을 남기고, 부여량과 증감의 합이 현재 잔액과 같아야 한다.
+        List<Map<String, Object>> uses = jdbc.queryForList("""
+                select h.leave_request_id, h.days_delta, h.balance_after
+                from annual_leave_historytbl h
+                where h.balance_id = ? and h.action_type = 'USE'
+                order by h.annual_leave_history_id
+                """, balance.getAnnualLeaveBalanceId());
+        assertThat(uses).hasSize(2);
+        assertThat(uses).extracting(row -> row.get("leave_request_id")).containsExactly(
+                leaveRequestId(firstApprovalId), leaveRequestId(secondApprovalId));
+        assertThat(uses).extracting(row -> (BigDecimal) row.get("days_delta"))
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("-1.0"), new BigDecimal("-1.0"));
+        assertThat(uses).extracting(row -> (BigDecimal) row.get("balance_after"))
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("1.0"), new BigDecimal("0.0"));
+        assertThat(jdbc.queryForObject(
+                "select sum(days_delta) from annual_leave_historytbl where balance_id = ?",
+                BigDecimal.class, balance.getAnnualLeaveBalanceId())).isEqualByComparingTo(balance.getRemainingDays());
+    }
+
+    @Test
+    void forbiddenLeaveApprovalDoesNotWaitForWriterLock() throws Exception {
+        LeaveFixture fixture = createLeaveFixture("forbidden-leave-owner", "forbidden-leave-approver");
+        transactions.executeWithoutResult(ignored -> createUser("forbidden-leave-outsider"));
+        Long approvalId = leaveRequestService.submit("forbidden-leave-owner", fixture.input(), List.of());
+
+        // 같은 직원의 다른 휴가 처리가 작성자 행을 쥔 상황이다.
+        whileHoldingLock(
+                () -> users.lockLeaveOwner("forbidden-leave-owner").orElseThrow(),
+                () -> {
+                    // 결재선과 무관한 사용자는 작성자 잠금을 기다리지 않고 권한 오류로 끝나야 한다.
+                    // 잠금을 기다렸다면 대기 한도 초과(1205)로 끝난다. 시간 단언은 두지 않는다.
+                    Throwable forbidden = catchThrowable(() -> approve(approvalId, "forbidden-leave-outsider"));
+                    assertThat(forbidden).isInstanceOfSatisfying(BusinessException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN));
+                    // 실제 결재자는 잔액을 최신 값으로 읽기 위해 작성자 잠금을 기다린다.
+                    assertLockTimeout("leave approver waits for writer",
+                            () -> approve(approvalId, "forbidden-leave-approver"));
+                });
+
+        assertThat(approvals.findById(approvalId).orElseThrow().getApprovalStatus())
+                .isEqualTo(ApprovalStatus.IN_PROGRESS);
+        assertThat(count("select count(*) from approval_historytbl where approval_id = ? and action_type = 'APPROVED'",
+                approvalId)).isZero();
+    }
+
+    @Test
+    void forbiddenLeaveApprovalDoesNotWaitForDelegationLock() throws Exception {
+        LeaveFixture fixture = createLeaveFixture("delegation-lock-owner", "delegation-lock-approver");
+        LocalDate today = LocalDate.now(clock);
+        Long approverId = transactions.execute(ignored -> {
+            User approver = users.findByLoginId("delegation-lock-approver").orElseThrow();
+            User delegatee = createUser("delegation-lock-delegatee");
+            createUser("delegation-lock-outsider");
+            delegations.save(ApprovalDelegation.create(approver, delegatee, today, today.plusDays(30), approver));
+            return approver.getUserId();
+        });
+        Long approvalId = leaveRequestService.submit("delegation-lock-owner", fixture.input(), List.of());
+
+        // 위임 수정·취소 트랜잭션이 결재자의 위임 행을 쥔 상황이다.
+        whileHoldingLock(
+                () -> assertThat(delegations.findOverlappingForUpdate(approverId, today, today)).hasSize(1),
+                () -> {
+                    // 사전 검사는 위임을 잠금 없이 읽으므로 결재선과 무관한 사용자는 바로 권한 오류로 끝나야 한다.
+                    Throwable forbidden = catchThrowable(() -> approve(approvalId, "delegation-lock-outsider"));
+                    assertThat(forbidden).isInstanceOfSatisfying(BusinessException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN));
+                    // 대결자는 사전 검사를 통과하고, 잠금 뒤 위임의 최신 상태를 확인하려고 위임 잠금을 기다린다.
+                    assertLockTimeout("delegatee waits for delegation",
+                            () -> approve(approvalId, "delegation-lock-delegatee"));
+                });
+
+        assertThat(approvals.findById(approvalId).orElseThrow().getApprovalStatus())
+                .isEqualTo(ApprovalStatus.IN_PROGRESS);
+        assertThat(count("select count(*) from approval_historytbl where approval_id = ? and action_type = 'APPROVED'",
+                approvalId)).isZero();
     }
 
     @Test
@@ -660,6 +784,15 @@ class LockContentionIntegrationTest {
                     values (?, ?, ?, now(), now())
                     """, policyId, day.name(), day.getValue() <= 5);
         }
+    }
+
+    private Long userId(String loginId) {
+        return users.findByLoginId(loginId).orElseThrow().getUserId();
+    }
+
+    private Long leaveRequestId(Long approvalId) {
+        return jdbc.queryForObject("select leave_request_id from leave_requesttbl where approval_id = ?",
+                Long.class, approvalId);
     }
 
     private int count(String sql, Object... ids) {

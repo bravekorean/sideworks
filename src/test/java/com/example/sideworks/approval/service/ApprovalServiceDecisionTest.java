@@ -106,6 +106,10 @@ class ApprovalServiceDecisionTest {
         org.mockito.Mockito.lenient().when(delegationService.resolveProcessor(
                         org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenAnswer(invocation -> ((ApprovalLine) invocation.getArgument(1)).getApprover());
+        // 기본 처리 후보는 원 결재자뿐이다.
+        org.mockito.Mockito.lenient().when(delegationService.candidateProcessorIds(
+                        org.mockito.ArgumentMatchers.anyCollection(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(invocation -> new java.util.HashSet<Long>(invocation.getArgument(0)));
     }
 
     @Test
@@ -193,6 +197,120 @@ class ApprovalServiceDecisionTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.APPROVAL_LINE_NOT_PROCESSABLE);
+    }
+
+    @Test
+    void 휴가_문서_승인은_문서_잠금_다음_일반_조회보다_먼저_작성자를_잠근다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine currentLine = line(approval, actor, 1, ApprovalLineStatus.PENDING);
+        prepareDecision(actor, approval, currentLine);
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(currentLine));
+
+        approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null);
+
+        // 사전 검사는 잠금 없이 끝나고, 업무 트랜잭션에서는 두 잠금이 첫 일반 SELECT(결재자 조회)보다 앞서야 한다.
+        InOrder order = inOrder(approvalRepository, userRepository);
+        order.verify(approvalRepository).findById(APPROVAL_ID);
+        order.verify(userRepository).findByLoginId(LOGIN_ID);
+        order.verify(approvalRepository).findByIdForUpdate(APPROVAL_ID);
+        order.verify(userRepository).lockWriterOfApproval(APPROVAL_ID);
+        order.verify(userRepository).findByLoginId(LOGIN_ID);
+    }
+
+    @Test
+    void 휴가_문서에서_남은_결재선의_처리자가_아니면_잠금_없이_거절한다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine currentLine = line(approval, user(ACTOR_ID + 100), 1, ApprovalLineStatus.PENDING);
+        when(userRepository.findByLoginId(LOGIN_ID)).thenReturn(Optional.of(actor));
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(currentLine));
+
+        assertThatThrownBy(() -> approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN);
+        verify(approvalRepository, never()).findByIdForUpdate(APPROVAL_ID);
+        verify(userRepository, never()).lockWriterOfApproval(APPROVAL_ID);
+    }
+
+    @Test
+    void 휴가_문서_사전_검사는_위임을_잠금_읽기로_확인하지_않는다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine currentLine = line(approval, user(ACTOR_ID + 100), 1, ApprovalLineStatus.PENDING);
+        when(userRepository.findByLoginId(LOGIN_ID)).thenReturn(Optional.of(actor));
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(currentLine));
+
+        assertThatThrownBy(() -> approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null))
+                .isInstanceOf(BusinessException.class);
+        // resolveProcessor는 위임을 PESSIMISTIC_READ로 읽으므로 사전 검사에서 호출하면 안 된다.
+        verify(delegationService, never()).resolveProcessor(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(delegationService).candidateProcessorIds(java.util.List.of(ACTOR_ID + 100),
+                java.time.LocalDate.of(2026, 11, 28));
+    }
+
+    @Test
+    void 휴가_문서의_대결자는_사전_검사를_통과한다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        User original = user(ACTOR_ID + 100);
+        ApprovalLine currentLine = line(approval, original, 1, ApprovalLineStatus.PENDING);
+        prepareDecision(actor, approval, currentLine);
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(currentLine));
+        when(delegationService.candidateProcessorIds(java.util.List.of(ACTOR_ID + 100),
+                java.time.LocalDate.of(2026, 11, 28))).thenReturn(java.util.Set.of(ACTOR_ID + 100, ACTOR_ID));
+        when(delegationService.resolveProcessor(approval, currentLine, java.time.LocalDate.of(2026, 11, 28)))
+                .thenReturn(actor);
+
+        approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null);
+
+        verify(userRepository).lockWriterOfApproval(APPROVAL_ID);
+        assertThat(currentLine.getApprovalStatus()).isEqualTo(ApprovalLineStatus.APPROVED);
+    }
+
+    @Test
+    void 휴가_문서의_다음_단계_결재자는_사전_검사를_통과해_잠금_뒤_판단을_받는다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine first = line(approval, user(ACTOR_ID + 100), 1, ApprovalLineStatus.PENDING);
+        ApprovalLine second = line(approval, actor, 2, ApprovalLineStatus.WAITING);
+        prepareDecision(actor, approval, first);
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(first, second));
+
+        // 잠금 뒤 스냅샷에서도 1단계가 대기 중이면 기존과 같이 처리 권한 오류다.
+        assertThatThrownBy(() -> approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN);
+        verify(approvalRepository).findByIdForUpdate(APPROVAL_ID);
+        verify(userRepository).lockWriterOfApproval(APPROVAL_ID);
+    }
+
+    @Test
+    void 일반_문서_승인은_작성자를_잠그지_않는다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ApprovalLine currentLine = line(approval, actor, 1, ApprovalLineStatus.PENDING);
+        prepareDecision(actor, approval, currentLine);
+
+        approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null);
+
+        verify(userRepository, never()).lockWriterOfApproval(APPROVAL_ID);
     }
 
     @Test
