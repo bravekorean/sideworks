@@ -203,8 +203,33 @@ public class ApprovalService {
         }
     }
 
-    @Transactional
+    // 휴가 문서의 처리 가능 여부는 업무 트랜잭션 밖에서 잠금 없이 먼저 확인한다. 업무 트랜잭션은 문서 → 작성자 순서로
+    // 잠근 뒤 권한을 다시 판단하므로, 이 사전 검사가 없으면 처리 권한이 없는 요청도 작성자 잠금을 기다리게 된다.
+    // 같은 트랜잭션에서 권한 조회를 잠금보다 앞에 두면 스냅샷이 잠금 전에 고정되므로 트랜잭션을 나눈다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void approveApproval(Long approvalId, String loginId, ApprovalDecisionRequest request) {
+        transactions.executeWithoutResult(status -> requirePossibleLeaveProcessor(approvalId, loginId));
+        transactions.executeWithoutResult(status -> approveLockedApproval(approvalId, loginId, request));
+    }
+
+    /**
+     * 휴가 문서에서 요청자가 현재 단계 이후 어느 결재선의 처리자도 될 수 없으면 잠금 없이 거절한다.
+     * 현재 단계만 보지 않는 이유: 앞 단계 승인이 커밋되기 직전에 다음 단계 결재자가 보낸 요청은 문서 잠금을 기다린 뒤
+     * 처리돼야 한다. 최종 판단(현재 단계·대결 기간·결재선 상태)은 잠금 뒤 업무 트랜잭션에서 다시 한다.
+     */
+    private void requirePossibleLeaveProcessor(Long approvalId, String loginId) {
+        // 문서가 없거나 진행 중이 아니면 오류 판단을 잠금 뒤 경로에 맡겨 기존 오류 코드를 유지한다.
+        Approval approval = approvalRepository.findById(approvalId).orElse(null);
+        if (approval == null || !approval.changesLeaveBalance() || !approval.isInProgress() || approval.getCurrentStep() == null) return;
+        Long actorId = findUserByLoginId(loginId).getUserId();
+        LocalDate today = LocalDate.now(clock);
+        boolean possible = approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(approvalId).stream()
+                .filter(line -> line.getApprovalStep() >= approval.getCurrentStep())
+                .anyMatch(line -> actorId.equals(delegationService.resolveProcessor(approval, line, today).getUserId()));
+        if (!possible) throw new BusinessException(ErrorCode.APPROVAL_DECISION_FORBIDDEN);
+    }
+
+    private void approveLockedApproval(Long approvalId, String loginId, ApprovalDecisionRequest request) {
         // 문서 잠금을 첫 SQL로 둔다. REPEATABLE READ는 첫 일반 SELECT에서 스냅샷을 고정하므로,
         // 잠금 전에 다른 행을 읽으면 잠금을 기다린 뒤에도 선행 트랜잭션이 커밋한 결재선 변경을 보지 못한다.
         Approval approval = findApprovalForDecision(approvalId);

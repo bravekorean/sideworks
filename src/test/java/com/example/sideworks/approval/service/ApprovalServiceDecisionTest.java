@@ -202,14 +202,57 @@ class ApprovalServiceDecisionTest {
         ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
         ApprovalLine currentLine = line(approval, actor, 1, ApprovalLineStatus.PENDING);
         prepareDecision(actor, approval, currentLine);
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(currentLine));
 
         approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null);
 
-        // 잠금 읽기는 스냅샷을 만들지 않으므로, 두 잠금이 첫 일반 SELECT(결재자 조회)보다 앞서야 한다.
+        // 사전 검사는 잠금 없이 끝나고, 업무 트랜잭션에서는 두 잠금이 첫 일반 SELECT(결재자 조회)보다 앞서야 한다.
         InOrder order = inOrder(approvalRepository, userRepository);
+        order.verify(approvalRepository).findById(APPROVAL_ID);
+        order.verify(userRepository).findByLoginId(LOGIN_ID);
         order.verify(approvalRepository).findByIdForUpdate(APPROVAL_ID);
         order.verify(userRepository).lockWriterOfApproval(APPROVAL_ID);
         order.verify(userRepository).findByLoginId(LOGIN_ID);
+    }
+
+    @Test
+    void 휴가_문서에서_남은_결재선의_처리자가_아니면_잠금_없이_거절한다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine currentLine = line(approval, user(ACTOR_ID + 100), 1, ApprovalLineStatus.PENDING);
+        when(userRepository.findByLoginId(LOGIN_ID)).thenReturn(Optional.of(actor));
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(currentLine));
+
+        assertThatThrownBy(() -> approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN);
+        verify(approvalRepository, never()).findByIdForUpdate(APPROVAL_ID);
+        verify(userRepository, never()).lockWriterOfApproval(APPROVAL_ID);
+    }
+
+    @Test
+    void 휴가_문서의_다음_단계_결재자는_사전_검사를_통과해_잠금_뒤_판단을_받는다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine first = line(approval, user(ACTOR_ID + 100), 1, ApprovalLineStatus.PENDING);
+        ApprovalLine second = line(approval, actor, 2, ApprovalLineStatus.WAITING);
+        prepareDecision(actor, approval, first);
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(java.util.List.of(first, second));
+
+        // 잠금 뒤 스냅샷에서도 1단계가 대기 중이면 기존과 같이 처리 권한 오류다.
+        assertThatThrownBy(() -> approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null))
+                .isInstanceOf(BusinessException.class)
+                .extracting("errorCode").isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN);
+        verify(approvalRepository).findByIdForUpdate(APPROVAL_ID);
+        verify(userRepository).lockWriterOfApproval(APPROVAL_ID);
     }
 
     @Test

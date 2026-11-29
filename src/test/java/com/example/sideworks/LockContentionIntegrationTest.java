@@ -340,6 +340,32 @@ class LockContentionIntegrationTest {
     }
 
     @Test
+    void forbiddenLeaveApprovalDoesNotWaitForWriterLock() throws Exception {
+        LeaveFixture fixture = createLeaveFixture("forbidden-leave-owner", "forbidden-leave-approver");
+        transactions.executeWithoutResult(ignored -> createUser("forbidden-leave-outsider"));
+        Long approvalId = leaveRequestService.submit("forbidden-leave-owner", fixture.input(), List.of());
+
+        // 같은 직원의 다른 휴가 처리가 작성자 행을 쥔 상황이다.
+        whileHoldingLock(
+                () -> users.lockLeaveOwner("forbidden-leave-owner").orElseThrow(),
+                () -> {
+                    // 결재선과 무관한 사용자는 작성자 잠금을 기다리지 않고 권한 오류로 끝나야 한다.
+                    // 잠금을 기다렸다면 대기 한도 초과(1205)로 끝난다. 시간 단언은 두지 않는다.
+                    Throwable forbidden = catchThrowable(() -> approve(approvalId, "forbidden-leave-outsider"));
+                    assertThat(forbidden).isInstanceOfSatisfying(BusinessException.class, error ->
+                            assertThat(error.getErrorCode()).isEqualTo(ErrorCode.APPROVAL_DECISION_FORBIDDEN));
+                    // 실제 결재자는 잔액을 최신 값으로 읽기 위해 작성자 잠금을 기다린다.
+                    assertLockTimeout("leave approver waits for writer",
+                            () -> approve(approvalId, "forbidden-leave-approver"));
+                });
+
+        assertThat(approvals.findById(approvalId).orElseThrow().getApprovalStatus())
+                .isEqualTo(ApprovalStatus.IN_PROGRESS);
+        assertThat(count("select count(*) from approval_historytbl where approval_id = ? and action_type = 'APPROVED'",
+                approvalId)).isZero();
+    }
+
+    @Test
     void sameApprovalTimesOutWithoutChangingDecisionState() throws Exception {
         Long approvalId = transactions.execute(ignored -> {
             User writer = createUser("contended-writer");
