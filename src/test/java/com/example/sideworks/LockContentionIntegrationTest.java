@@ -13,12 +13,14 @@ import com.example.sideworks.approval.repository.ApprovalDocumentTypeRepository;
 import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.approval.service.ApprovalService;
+import com.example.sideworks.leave.dto.LeaveCancellationDocumentInput;
 import com.example.sideworks.leave.dto.LeaveRequestDocumentInput;
 import com.example.sideworks.leave.entity.AnnualLeaveBalance;
 import com.example.sideworks.leave.entity.AnnualLeaveHistory;
 import com.example.sideworks.leave.entity.LeavePeriod;
 import com.example.sideworks.leave.repository.AnnualLeaveBalanceRepository;
 import com.example.sideworks.leave.repository.AnnualLeaveHistoryRepository;
+import com.example.sideworks.leave.service.LeaveCancellationService;
 import com.example.sideworks.leave.service.LeaveRequestService;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
@@ -92,6 +94,7 @@ class LockContentionIntegrationTest {
     @Autowired AnnualLeaveHistoryRepository leaveHistories;
     @Autowired ApprovalDelegationRepository delegations;
     @Autowired LeaveRequestService leaveRequestService;
+    @Autowired LeaveCancellationService leaveCancellationService;
     @Autowired Clock clock;
     @MockitoSpyBean ApprovalNotificationWorkflow notificationWorkflow;
 
@@ -285,7 +288,7 @@ class LockContentionIntegrationTest {
 
     @Test
     void sameOwnerLeaveDocumentsFinalApprovedConcurrentlyKeepBalanceAndHistoryConsistent() throws Exception {
-        LocalDate firstDay = LocalDate.now(clock).plusWeeks(2).with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate firstDay = mondayWithTuesdayInSameYear();
         LocalDate secondDay = firstDay.plusDays(1);
         Long ownerId = transactions.execute(ignored -> {
             User owner = createUser("final-race-owner");
@@ -294,7 +297,7 @@ class LockContentionIntegrationTest {
             AnnualLeaveBalance balance = balances.save(
                     AnnualLeaveBalance.grant(owner, firstDay.getYear(), new BigDecimal("2.0")));
             leaveHistories.save(AnnualLeaveHistory.grant(balance));
-            insertLeavePolicy(firstDay);
+            insertLeavePolicy();
             return owner.getUserId();
         });
         Long firstApprovalId = leaveRequestService.submit("final-race-owner", new LeaveRequestDocumentInput(
@@ -340,6 +343,41 @@ class LockContentionIntegrationTest {
         assertThat(jdbc.queryForObject(
                 "select sum(days_delta) from annual_leave_historytbl where balance_id = ?",
                 BigDecimal.class, balance.getAnnualLeaveBalanceId())).isEqualByComparingTo(balance.getRemainingDays());
+    }
+
+    @Test
+    void cancellationFinalApprovalFirstThenLeaveFinalApprovalKeepsBalanceAndHistoryConsistent() throws Exception {
+        UseAndRestoreFixture fixture = createUseAndRestoreFixture("restore-first");
+        holdLeaderInsideApproval(false);
+
+        // 서로 다른 문서이므로 후속 요청은 같은 직원의 작성자 행 잠금을 기다려야 한다.
+        FollowerResult follower = leaderThenFollower("usertbl",
+                () -> approve(fixture.cancellationApprovalId(), "restore-first-cancel-approver"),
+                () -> approve(fixture.newLeaveApprovalId(), "restore-first-leave-approver"));
+
+        assertThat(follower.leaderFailure()).isNull();
+        assertFollowerWaitedForLeader(follower);
+        assertThat(follower.failure()).isNull();
+        // 1.0 → 복원 2.0 → 차감 1.0
+        assertUseAndRestoreResult(fixture, List.of("GRANT", "USE", "RESTORE", "USE"),
+                List.of("2.0", "1.0", "2.0", "1.0"));
+    }
+
+    @Test
+    void leaveFinalApprovalFirstThenCancellationFinalApprovalKeepsBalanceAndHistoryConsistent() throws Exception {
+        UseAndRestoreFixture fixture = createUseAndRestoreFixture("use-first");
+        holdLeaderInsideApproval(false);
+
+        FollowerResult follower = leaderThenFollower("usertbl",
+                () -> approve(fixture.newLeaveApprovalId(), "use-first-leave-approver"),
+                () -> approve(fixture.cancellationApprovalId(), "use-first-cancel-approver"));
+
+        assertThat(follower.leaderFailure()).isNull();
+        assertFollowerWaitedForLeader(follower);
+        assertThat(follower.failure()).isNull();
+        // 1.0 → 차감 0.0 → 복원 1.0
+        assertUseAndRestoreResult(fixture, List.of("GRANT", "USE", "USE", "RESTORE"),
+                List.of("2.0", "1.0", "0.0", "1.0"));
     }
 
     @Test
@@ -481,7 +519,7 @@ class LockContentionIntegrationTest {
             for (User owner : List.of(locked, independent)) {
                 balances.save(AnnualLeaveBalance.grant(owner, leaveDate.getYear(), new BigDecimal("1.0")));
             }
-            insertLeavePolicy(leaveDate);
+            insertLeavePolicy();
             return new LeaveUsers(locked.getUserId(), independent.getUserId(), approver.getUserId());
         });
         var input = new LeaveRequestDocumentInput(
@@ -655,7 +693,7 @@ class LockContentionIntegrationTest {
             User owner = createUser(ownerLogin);
             User approver = createUser(approverLogin);
             balances.save(AnnualLeaveBalance.grant(owner, leaveDate.getYear(), new BigDecimal("1.0")));
-            insertLeavePolicy(leaveDate);
+            insertLeavePolicy();
             var input = new LeaveRequestDocumentInput(
                     leaveDate, leaveDate, LeavePeriod.FULL, "커밋 후 재판단 검증", approver.getUserId());
             return new LeaveFixture(owner.getUserId(), leaveDate, input);
@@ -760,8 +798,9 @@ class LockContentionIntegrationTest {
         return approval.getApprovalId();
     }
 
-    private void insertLeavePolicy(LocalDate leaveDate) {
+    private void insertLeavePolicy() {
         // 같은 컨텍스트의 여러 테스트가 공유하므로 문서 종류와 근무정책은 한 번만 만든다.
+        // 근무정책 시작일은 오늘로 둔다. 먼저 실행된 테스트의 휴가일에 맞추면 그보다 이른 날짜를 쓰는 테스트가 실패한다.
         if (count("select count(*) from approval_document_typetbl where type_code = 'LEAVE_REQUEST'") > 0) return;
         jdbc.update("""
                 insert into approval_document_typetbl
@@ -774,7 +813,7 @@ class LockContentionIntegrationTest {
                  late_grace_minutes, effective_from, status, created_at, updated_at)
                 values ('잠금 경합 검증', '09:00:00', '18:00:00', '12:00:00', '13:00:00',
                         0, ?, 'ACTIVE', now(), now())
-                """, leaveDate.minusDays(1));
+                """, LocalDate.now(clock));
         Long policyId = jdbc.queryForObject(
                 "select work_policy_id from work_policytbl where policy_name = '잠금 경합 검증'", Long.class);
         for (DayOfWeek day : DayOfWeek.values()) {
@@ -784,6 +823,79 @@ class LockContentionIntegrationTest {
                     values (?, ?, ?, now(), now())
                     """, policyId, day.name(), day.getValue() <= 5);
         }
+    }
+
+    /**
+     * 잔액 2.0일 직원이 1일 휴가(원 휴가)를 승인받아 잔액 1.0일이 된 뒤, 원 휴가의 취소 문서와
+     * 다른 날짜의 1일 휴가 문서를 함께 진행 중으로 둔다. 두 문서의 최종 승인은 각각 잔액 복원과 차감이다.
+     */
+    private UseAndRestoreFixture createUseAndRestoreFixture(String prefix) {
+        String owner = prefix + "-owner";
+        LocalDate originalDay = mondayWithTuesdayInSameYear();
+        LocalDate newDay = originalDay.plusDays(1);
+        Long ownerId = transactions.execute(ignored -> {
+            User user = createUser(owner);
+            for (String role : List.of("original", "cancel", "leave")) createUser(prefix + "-" + role + "-approver");
+            AnnualLeaveBalance balance = balances.save(
+                    AnnualLeaveBalance.grant(user, originalDay.getYear(), new BigDecimal("2.0")));
+            leaveHistories.save(AnnualLeaveHistory.grant(balance));
+            insertLeavePolicy();
+            if (count("select count(*) from approval_document_typetbl where type_code = 'LEAVE_CANCELLATION'") == 0) {
+                jdbc.update("""
+                        insert into approval_document_typetbl
+                        (type_code, type_name, behavior_type, is_system, active, sort_order, version, created_at, updated_at)
+                        values ('LEAVE_CANCELLATION', '휴가 취소', 'LEAVE_CANCELLATION', 1, 1, 2, 0, now(), now())
+                        """);
+            }
+            return user.getUserId();
+        });
+        Long originalApprovalId = leaveRequestService.submit(owner, new LeaveRequestDocumentInput(
+                originalDay, originalDay, LeavePeriod.FULL, "취소할 휴가", userId(prefix + "-original-approver")),
+                List.of());
+        approve(originalApprovalId, prefix + "-original-approver");
+        Long cancellationApprovalId = leaveCancellationService.submit(owner, new LeaveCancellationDocumentInput(
+                leaveRequestId(originalApprovalId), "일정 변경", userId(prefix + "-cancel-approver")), List.of());
+        Long newLeaveApprovalId = leaveRequestService.submit(owner, new LeaveRequestDocumentInput(
+                newDay, newDay, LeavePeriod.FULL, "새 휴가", userId(prefix + "-leave-approver")), List.of());
+        return new UseAndRestoreFixture(ownerId, originalDay.getYear(), originalApprovalId,
+                cancellationApprovalId, newLeaveApprovalId);
+    }
+
+    private void assertUseAndRestoreResult(UseAndRestoreFixture fixture, List<String> actions, List<String> balancesAfter) {
+        for (Long approvalId : List.of(fixture.cancellationApprovalId(), fixture.newLeaveApprovalId())) {
+            assertThat(approvals.findById(approvalId).orElseThrow().getApprovalStatus())
+                    .isEqualTo(ApprovalStatus.APPROVED);
+        }
+        assertThat(jdbc.queryForObject("select canceled_at is not null from leave_requesttbl where approval_id = ?",
+                Boolean.class, fixture.originalApprovalId())).isTrue();
+        AnnualLeaveBalance balance = balances.findByUser_UserIdAndLeaveYear(fixture.ownerId(), fixture.year())
+                .orElseThrow();
+        assertThat(balance.getRemainingDays()).isEqualByComparingTo("1.0");
+
+        // 이력은 커밋 순서대로 남고, 마지막 이력의 처리 후 잔액과 부여량·증감의 합이 현재 잔액과 같아야 한다.
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                select action_type, balance_after from annual_leave_historytbl
+                where balance_id = ? order by annual_leave_history_id
+                """, balance.getAnnualLeaveBalanceId());
+        assertThat(rows).extracting(row -> row.get("action_type")).containsExactlyElementsOf(actions);
+        assertThat(rows).extracting(row -> (BigDecimal) row.get("balance_after"))
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactlyElementsOf(balancesAfter.stream().map(BigDecimal::new).toList());
+        assertThat(jdbc.queryForObject(
+                "select sum(days_delta) from annual_leave_historytbl where balance_id = ?",
+                BigDecimal.class, balance.getAnnualLeaveBalanceId())).isEqualByComparingTo(balance.getRemainingDays());
+    }
+
+    private record UseAndRestoreFixture(Long ownerId, int year, Long originalApprovalId,
+                                        Long cancellationApprovalId, Long newLeaveApprovalId) {}
+
+    /**
+     * 2주 뒤 월요일과 그다음 화요일을 같은 해의 연차로 쓰는 날짜를 고른다. 화요일이 다음 해로 넘어가는 연말에는
+     * 한 주 뒤 월요일을 쓴다. 두 날짜의 연도가 다르면 잔액 연도가 갈려 테스트가 실행 날짜에 따라 실패한다.
+     */
+    private LocalDate mondayWithTuesdayInSameYear() {
+        LocalDate monday = LocalDate.now(clock).plusWeeks(2).with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        return monday.getYear() == monday.plusDays(1).getYear() ? monday : monday.plusWeeks(1);
     }
 
     private Long userId(String loginId) {
