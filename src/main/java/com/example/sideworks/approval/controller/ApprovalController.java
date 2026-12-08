@@ -10,6 +10,7 @@ import com.example.sideworks.approval.dto.ApprovalListResponse;
 import com.example.sideworks.approval.dto.ApprovalSubmitRequest;
 import com.example.sideworks.approval.dto.ApprovalTerminateRequest;
 import com.example.sideworks.approval.entity.ApprovalStatus;
+import com.example.sideworks.approval.service.ApprovalQueryService;
 import com.example.sideworks.approval.service.ApprovalService;
 import com.example.sideworks.common.dto.PageResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -32,11 +33,12 @@ import org.springframework.web.bind.annotation.*;
 public class ApprovalController {
 
     private final ApprovalService approvalService;
+    private final ApprovalQueryService approvalQueryService;
 
     @GetMapping("/dashboard")
     @Operation(summary = "내 결재 대시보드 조회", description = "현재 사용자의 결재함 건수, 대기 문서 최대 4개, 최근 활동 최대 5개를 반환합니다. 관리자도 본인의 참여 범위만 조회합니다.")
     public ResponseEntity<ApprovalDashboardResponse> getDashboard(Authentication authentication) {
-        return ResponseEntity.ok(approvalService.getDashboard(authentication.getName()));
+        return ResponseEntity.ok(approvalQueryService.getDashboard(authentication.getName()));
     }
 
     @PostMapping
@@ -109,7 +111,7 @@ public class ApprovalController {
     @GetMapping("/{approvalId}")
     @Operation(summary = "결재 문서 상세 조회", description = "작성자, 결재자, 참조자 또는 권한이 있는 관리자가 문서 내용과 결재선 및 처리 이력을 조회합니다.")
     public ResponseEntity<ApprovalDetailResponse> getApprovalDetail(@PathVariable("approvalId") Long approvalId, Authentication authentication) {
-        ApprovalDetailResponse response = approvalService.getApprovalDetail(
+        ApprovalDetailResponse response = approvalQueryService.getApprovalDetail(
                 approvalId,
                 authentication.getName()
         );
@@ -125,7 +127,7 @@ public class ApprovalController {
             @RequestParam(required = false) ApprovalStatus status,
             @RequestParam(defaultValue = "false") boolean blockedOnly,
             @PageableDefault(size = 20) Pageable pageable) {
-        return ResponseEntity.ok(PageResponse.from(approvalService.getManagedApprovals(
+        return ResponseEntity.ok(PageResponse.from(approvalQueryService.getManagedApprovals(
                 authentication.getName(), keyword, status, blockedOnly, pageable)));
     }
 
@@ -136,7 +138,7 @@ public class ApprovalController {
             @RequestParam(required = false) String keyword,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        Page<ApprovalListResponse> response = approvalService.getDraftApprovals(authentication.getName(), keyword, pageable);
+        Page<ApprovalListResponse> response = approvalQueryService.getDraftApprovals(authentication.getName(), keyword, pageable);
 
         return ResponseEntity.ok(PageResponse.from(response));
     }
@@ -149,7 +151,7 @@ public class ApprovalController {
             @RequestParam(required = false) ApprovalStatus status,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        Page<ApprovalListResponse> response = approvalService.getSentApprovals(authentication.getName(), keyword, status, pageable);
+        Page<ApprovalListResponse> response = approvalQueryService.getSentApprovals(authentication.getName(), keyword, status, pageable);
 
         return ResponseEntity.ok(PageResponse.from(response));
     }
@@ -161,7 +163,7 @@ public class ApprovalController {
             @RequestParam(required = false) String keyword,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        Page<ApprovalListResponse> response = approvalService.getPendingApprovals(authentication.getName(), keyword, pageable);
+        Page<ApprovalListResponse> response = approvalQueryService.getPendingApprovals(authentication.getName(), keyword, pageable);
 
         return ResponseEntity.ok(PageResponse.from(response));
     }
@@ -174,7 +176,7 @@ public class ApprovalController {
             @RequestParam(required = false) ApprovalStatus status,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        Page<ApprovalListResponse> response = approvalService.getProcessedApprovals(authentication.getName(), keyword, status, pageable);
+        Page<ApprovalListResponse> response = approvalQueryService.getProcessedApprovals(authentication.getName(), keyword, status, pageable);
 
         return ResponseEntity.ok(PageResponse.from(response));
     }
@@ -187,7 +189,7 @@ public class ApprovalController {
             @RequestParam(required = false) ApprovalStatus status,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        Page<ApprovalListResponse> response = approvalService.getCcApprovals(authentication.getName(), keyword, status, pageable);
+        Page<ApprovalListResponse> response = approvalQueryService.getCcApprovals(authentication.getName(), keyword, status, pageable);
 
         return ResponseEntity.ok(PageResponse.from(response));
     }
@@ -198,7 +200,7 @@ public class ApprovalController {
             Authentication authentication,
             @PageableDefault(size = 5) Pageable pageable
     ) {
-        Page<ApprovalActivityResponse> response = approvalService.getRecentActivities(
+        Page<ApprovalActivityResponse> response = approvalQueryService.getRecentActivities(
                 authentication.getName(),
                 pageable
         );
@@ -213,7 +215,7 @@ public class ApprovalController {
             @RequestParam String keyword,
             @PageableDefault(size = 20) Pageable pageable
     ) {
-        Page<ApprovalListResponse> response = approvalService.searchApprovals(
+        Page<ApprovalListResponse> response = approvalQueryService.searchApprovals(
                 authentication.getName(),
                 keyword,
                 pageable
