@@ -1,8 +1,19 @@
 import apiClient from './apiClient'
+import { fetchPagesFrom } from './pagination'
 
 export async function getAvailableTemplates(page = 0, size = 30) {
   const response = await apiClient.get('/approval-templates', { params: { page, size } })
   return response.data
+}
+
+export const templateKey = (template) => template.approvalTemplateId
+
+// 상신 화면의 템플릿 선택 목록은 페이지 없이 보여 주므로 startPage부터 모든 페이지를 읽는다.
+// 중간 페이지가 실패하면 받은 템플릿과 다시 시작할 페이지를 돌려준다(fetchPagesFrom).
+export function getAvailableTemplatePages(startPage = 0, knownTemplates = []) {
+  return fetchPagesFrom(getAvailableTemplates, {
+    startPage, keyOf: templateKey, knownKeys: knownTemplates.map(templateKey),
+  })
 }
 
 export async function getManagedTemplates(page = 0, size = 30) {

@@ -9,6 +9,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "test:auth": "node --test test/browserSession.test.mjs",
+    "test:api": "node --test test/pagination.test.mjs test/pagedListLoader.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

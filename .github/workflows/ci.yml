@@ -74,6 +74,9 @@ jobs:
       - name: Test auth session
         run: npm run test:auth
 
+      - name: Test API helpers
+        run: npm run test:api
+
       - name: Build
         run: npm run build
 
