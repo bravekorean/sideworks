@@ -95,6 +95,19 @@ public class Approval extends BaseTimeEntity {
                 || DocumentBehaviorType.LEAVE_CANCELLATION.name().equals(legacyDocumentType);
     }
 
+    /**
+     * 문서 행의 업무 분류({@code document_type})를 세부 종류의 동작 유형으로 읽는다. 일반 문서와 알 수 없는 값은 비어 있다.
+     * {@link #changesLeaveBalance()}와 같은 이유로 문서 종류 FK를 따라가지 않는다.
+     */
+    public java.util.Optional<DocumentBehaviorType> rowBehaviorType() {
+        for (DocumentBehaviorType type : DocumentBehaviorType.values()) {
+            if (type != DocumentBehaviorType.GENERAL && type.name().equals(legacyDocumentType)) {
+                return java.util.Optional.of(type);
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
     public boolean isInProgress() {
         return approvalStatus == ApprovalStatus.IN_PROGRESS;
     }

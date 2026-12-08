@@ -60,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @MockitoBean(types = {
         FileStorage.class, ApprovalSubmissionValidator.class, ApprovalSubmissionService.class,
-        AttendanceCorrectionService.class, LeaveRequestService.class, LeaveCancellationService.class,
+        com.example.sideworks.approval.handler.ApprovalDocumentHandlers.class,
         ApprovalDocumentTypeService.class, ApprovalNotificationWorkflow.class,
         ApprovalTemplateService.class, ApprovalDelegationService.class
 })

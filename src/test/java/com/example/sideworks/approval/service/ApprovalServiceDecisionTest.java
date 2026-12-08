@@ -10,6 +10,9 @@ import com.example.sideworks.approval.entity.ApprovalHistory;
 import com.example.sideworks.approval.entity.ApprovalLine;
 import com.example.sideworks.approval.entity.ApprovalLineStatus;
 import com.example.sideworks.approval.entity.ApprovalStatus;
+import com.example.sideworks.approval.entity.DocumentBehaviorType;
+import com.example.sideworks.approval.handler.ApprovalDocumentHandler;
+import com.example.sideworks.approval.handler.ApprovalDocumentHandlers;
 import com.example.sideworks.approval.repository.ApprovalCcRepository;
 import com.example.sideworks.approval.repository.ApprovalHistoryRepository;
 import com.example.sideworks.approval.repository.ApprovalLineRepository;
@@ -36,6 +39,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -70,9 +75,9 @@ class ApprovalServiceDecisionTest {
     @Mock
     private ApprovalSubmissionService submissionService;
     @Mock
-    private com.example.sideworks.leave.service.LeaveRequestService leaveRequests;
+    private ApprovalDocumentHandler leaveHandler;
     @Mock
-    private com.example.sideworks.leave.service.LeaveCancellationService leaveCancellations;
+    private ApprovalDocumentHandler cancellationHandler;
 
     @Mock
     private ApprovalDelegationService delegationService;
@@ -81,6 +86,8 @@ class ApprovalServiceDecisionTest {
 
     @BeforeEach
     void setUp() {
+        when(leaveHandler.behaviorType()).thenReturn(DocumentBehaviorType.LEAVE_REQUEST);
+        when(cancellationHandler.behaviorType()).thenReturn(DocumentBehaviorType.LEAVE_CANCELLATION);
         approvalService = new ApprovalService(
                 approvalRepository,
                 userRepository,
@@ -90,9 +97,7 @@ class ApprovalServiceDecisionTest {
                 fileStorage,
                 submissionValidator,
                 submissionService,
-                org.mockito.Mockito.mock(com.example.sideworks.attendance.service.AttendanceCorrectionService.class),
-                leaveRequests,
-                leaveCancellations,
+                new ApprovalDocumentHandlers(List.of(leaveHandler, cancellationHandler)),
                 org.mockito.Mockito.mock(ApprovalDocumentTypeService.class),
                 org.mockito.Mockito.mock(com.example.sideworks.notification.service.ApprovalNotificationWorkflow.class),
                 org.mockito.Mockito.mock(ApprovalTemplateService.class),
@@ -129,7 +134,7 @@ class ApprovalServiceDecisionTest {
         assertThat(nextLine.getApprovalStatus()).isEqualTo(ApprovalLineStatus.PENDING);
         assertThat(approval.getCurrentStep()).isEqualTo(3);
         assertThat(approval.getApprovalStatus()).isEqualTo(ApprovalStatus.IN_PROGRESS);
-        verifyNoInteractions(leaveRequests, leaveCancellations);
+        assertNoHandlerCalls();
         assertHistory(ApprovalActionType.APPROVED, "확인 완료");
     }
 
@@ -148,9 +153,58 @@ class ApprovalServiceDecisionTest {
         assertThat(currentLine.getApprovalStatus()).isEqualTo(ApprovalLineStatus.APPROVED);
         assertThat(approval.getApprovalStatus()).isEqualTo(ApprovalStatus.APPROVED);
         assertThat(approval.getCompletedAt()).isEqualTo(currentLine.getProcessedAt());
-        verify(leaveRequests).onDecision(approval, actor, true);
-        verify(leaveCancellations).onDecision(approval, actor, true);
+        // 일반 문서는 휴가·근태 처리기를 부르지 않는다.
+        assertNoHandlerCalls();
         assertHistory(ApprovalActionType.APPROVED, null);
+    }
+
+    @Test
+    void 휴가_문서는_단계마다_해당_처리기만_부르고_마지막_단계를_알린다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval();
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_REQUEST");
+        ApprovalLine currentLine = line(approval, actor, 1, ApprovalLineStatus.PENDING);
+        prepareDecision(actor, approval, currentLine);
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval));
+        when(approvalLineRepository.findAllByApproval_ApprovalIdOrderByApprovalStepAsc(APPROVAL_ID))
+                .thenReturn(List.of(currentLine));
+        when(approvalLineRepository
+                .findFirstByApproval_ApprovalIdAndApprovalStepGreaterThanOrderByApprovalStepAsc(APPROVAL_ID, 1))
+                .thenReturn(Optional.empty());
+        // 처리기는 문서 상태를 바꾸기 전에 호출돼야 한다. 처리기가 실패하면 결재 상태도 그대로 남는다.
+        org.mockito.Mockito.doAnswer(invocation -> {
+            assertThat(approval.isInProgress()).isTrue();
+            assertThat(currentLine.isPending()).isTrue();
+            return null;
+        }).when(leaveHandler).onApproved(approval, actor, true);
+
+        approvalService.approveApproval(APPROVAL_ID, LOGIN_ID, null);
+
+        verify(leaveHandler).onApproved(approval, actor, true);
+        verify(cancellationHandler, never()).onApproved(any(), any(), anyBoolean());
+        assertThat(approval.getApprovalStatus()).isEqualTo(ApprovalStatus.APPROVED);
+    }
+
+    @Test
+    void 휴가_취소_문서는_반려와_회수에서_해당_처리기만_부른다() {
+        User actor = user(ACTOR_ID);
+        Approval approval = inProgressApproval(actor);
+        ReflectionTestUtils.setField(approval, "legacyDocumentType", "LEAVE_CANCELLATION");
+        ApprovalLine currentLine = line(approval, actor, 1, ApprovalLineStatus.PENDING);
+        prepareDecision(actor, approval, currentLine);
+
+        approvalService.rejectApproval(APPROVAL_ID, LOGIN_ID, request("반려"));
+
+        verify(cancellationHandler).onRejected(approval, actor);
+        verify(leaveHandler, never()).onRejected(any(), any());
+    }
+
+    private void assertNoHandlerCalls() {
+        for (ApprovalDocumentHandler handler : List.of(leaveHandler, cancellationHandler)) {
+            verify(handler, never()).onApproved(any(), any(), anyBoolean());
+            verify(handler, never()).onRejected(any(), any());
+            verify(handler, never()).onClosed(any());
+        }
     }
 
     @Test
@@ -411,8 +465,7 @@ class ApprovalServiceDecisionTest {
         assertThat(approval.getCompletedAt()).isNotNull();
         assertThat(line.getApprovalStatus()).isEqualTo(ApprovalLineStatus.PENDING);
         assertHistory(ApprovalActionType.TERMINATED, "인사이동으로 처리 불가");
-        verify(leaveCancellations).onCancel(APPROVAL_ID);
-        verifyNoInteractions(leaveRequests);
+        assertNoHandlerCalls();
     }
 
     @Test
