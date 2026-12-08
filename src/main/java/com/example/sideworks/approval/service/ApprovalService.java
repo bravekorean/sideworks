@@ -16,6 +16,7 @@ import com.example.sideworks.approval.dto.ApprovalListResponse;
 import com.example.sideworks.approval.dto.ApprovalSubmitRequest;
 import com.example.sideworks.approval.dto.ApprovalTerminateRequest;
 import com.example.sideworks.approval.entity.Approval;
+import com.example.sideworks.approval.handler.ApprovalDocumentHandlers;
 import com.example.sideworks.approval.entity.DocumentBehaviorType;
 import com.example.sideworks.approval.entity.ApprovalActionType;
 import com.example.sideworks.approval.entity.ApprovalHistory;
@@ -68,9 +69,8 @@ public class ApprovalService {
     private final FileStorage fileStorage;
     private final ApprovalSubmissionValidator submissionValidator;
     private final ApprovalSubmissionService submissionService;
-    private final com.example.sideworks.attendance.service.AttendanceCorrectionService attendanceCorrections;
-    private final com.example.sideworks.leave.service.LeaveRequestService leaveRequests;
-    private final com.example.sideworks.leave.service.LeaveCancellationService leaveCancellations;
+    // 휴가·근태 같은 문서 종류별 업무 처리. 같은 트랜잭션 안의 동기 호출이다.
+    private final ApprovalDocumentHandlers documentHandlers;
     private final ApprovalDocumentTypeService documentTypes;
     private final ApprovalNotificationWorkflow notificationWorkflow;
     private final ApprovalTemplateService approvalTemplateService;
@@ -238,12 +238,10 @@ public class ApprovalService {
                 .findFirstByApproval_ApprovalIdAndApprovalStepGreaterThanOrderByApprovalStepAsc(
                         approval.getApprovalId(), currentLine.getApprovalStep());
 
-        attendanceCorrections.onDecision(approval, actor, true);
-        if (nextLine.isEmpty()) {
-            // 연차 사용·복원은 모든 결재 단계가 끝날 때 한 번만 처리한다.
-            leaveRequests.onDecision(approval, actor, true);
-            leaveCancellations.onDecision(approval, actor, true);
-        }
+        // 처리기는 잠금 뒤 문서 행의 업무 분류로 고르므로 일반 문서는 휴가·근태 테이블을 읽지 않는다.
+        // 연차 사용·복원은 모든 결재 단계가 끝날 때(finalStep) 한 번만 처리한다.
+        documentHandlers.find(approval)
+                .ifPresent(handler -> handler.onApproved(approval, actor, nextLine.isEmpty()));
         currentLine.approve(actor, comment, processedAt);
         advanceApproval(approval, nextLine, processedAt);
         saveDecisionHistory(approval, currentLine, actor, ApprovalActionType.APPROVED, comment);
@@ -262,9 +260,7 @@ public class ApprovalService {
         validateCurrentProcessor(approval, currentLine, actor, processedAt.toLocalDate());
         String comment = normalizeDecisionComment(request, true);
 
-        attendanceCorrections.onDecision(approval, actor, false);
-        leaveRequests.onDecision(approval, actor, false);
-        leaveCancellations.onDecision(approval, actor, false);
+        documentHandlers.find(approval).ifPresent(handler -> handler.onRejected(approval, actor));
         currentLine.reject(actor, comment, processedAt);
         approval.reject(processedAt);
         saveDecisionHistory(approval, currentLine, actor, ApprovalActionType.REJECTED, comment);
@@ -281,8 +277,7 @@ public class ApprovalService {
         LocalDateTime canceledAt = LocalDateTime.now(clock);
         ApprovalLine currentLine = findCurrentApprovalLine(approval);
 
-        attendanceCorrections.onCancel(approvalId);
-        leaveCancellations.onCancel(approvalId);
+        documentHandlers.find(approval).ifPresent(handler -> handler.onClosed(approval));
         approval.cancel(canceledAt);
         approvalHistoryRepository.save(ApprovalHistory.create(
                 approval,
@@ -321,8 +316,7 @@ public class ApprovalService {
             throw new BusinessException(ErrorCode.APPROVAL_TERMINATE_NOT_ALLOWED);
         }
 
-        attendanceCorrections.onCancel(approvalId);
-        leaveCancellations.onCancel(approvalId);
+        documentHandlers.find(approval).ifPresent(handler -> handler.onClosed(approval));
         approval.terminate(terminatedAt);
         approvalHistoryRepository.save(ApprovalHistory.create(
                 approval, actor, currentLine.getApprovalStep(), ApprovalActionType.TERMINATED, reason));

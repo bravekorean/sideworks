@@ -317,9 +317,11 @@ class ApprovalDocumentDecisionIntegrationTest {
 
     // ---------------------------------------------------------------- 검증 도구
 
-    /** 일반 문서 처리 SQL의 기준선. 문서 종류별 결과 처리 리팩터링에서 더 좁힌다. */
+    /** 일반 문서의 결재 처리는 휴가·근태 업무 테이블을 읽거나 쓰지 않는다. */
     void assertGeneralDecisionStatements(List<String> statements) {
         assertThat(statements).as("결재 처리 SQL을 기록했어야 한다").isNotEmpty();
+        assertThat(touchedTables(statements, LEAVE_AND_ATTENDANCE_TABLES))
+                .as("일반 문서 처리에서 실행한 SQL: %s", statements).isEmpty();
     }
 
     static List<String> touchedTables(List<String> statements, List<String> tables) {

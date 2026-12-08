@@ -99,10 +99,10 @@ public class LeaveRequestService {
         return approval.getApprovalId();
     }
 
+    // 결재 최종 승인과 같은 트랜잭션에서만 실행한다. 차감 검증이 실패하면 결재 상태도 함께 롤백된다.
     @Transactional(propagation = Propagation.MANDATORY)
-    public void onDecision(Approval approval, User actor, boolean approved) {
+    public void onFinalApproval(Approval approval, User actor) {
         requests.findByApproval_ApprovalId(approval.getApprovalId()).ifPresent(request -> {
-            if (!approved) return;
             users.lockLeaveOwnerById(request.getUser().getUserId())
                     .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
             AnnualLeaveBalance balance = request.getBalance();

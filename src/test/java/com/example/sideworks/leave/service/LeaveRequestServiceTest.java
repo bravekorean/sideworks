@@ -93,7 +93,7 @@ class LeaveRequestServiceTest {
         when(days.findByRequest_LeaveRequestIdOrderByLeaveDateAsc(10L)).thenReturn(List.of(day));
         when(days.findConflictingCandidates(eq(2L), any(), any(), any())).thenReturn(List.of(day));
 
-        service().onDecision(approval, actor, true);
+        service().onFinalApproval(approval, actor);
 
         assertThat(balance.getRemainingDays()).isEqualByComparingTo("14.0");
         var saved = org.mockito.ArgumentCaptor.forClass(AnnualLeaveHistory.class);
@@ -125,15 +125,15 @@ class LeaveRequestServiceTest {
     }
 
     @Test
-    void 반려는_잔액을_바꾸지_않는다() {
+    void 반려와_중간_단계_승인은_휴가_데이터를_읽거나_바꾸지_않는다() {
         Approval approval = mock(Approval.class);
-        when(approval.getApprovalId()).thenReturn(1L);
-        when(requests.findByApproval_ApprovalId(1L)).thenReturn(Optional.of(mock(LeaveRequest.class)));
+        LeaveRequestDocumentHandler handler = new LeaveRequestDocumentHandler(service());
 
-        service().onDecision(approval, mock(User.class), false);
+        handler.onRejected(approval, mock(User.class));
+        handler.onApproved(approval, mock(User.class), false);
+        handler.onClosed(approval);
 
-        verifyNoInteractions(histories, balances);
-        verify(users, never()).lockLeaveOwnerById(any());
+        verifyNoInteractions(requests, days, histories, balances, users);
     }
 
     private User user(Long id, String login) {
