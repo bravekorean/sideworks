@@ -4,13 +4,10 @@ import com.example.sideworks.approval.attachment.service.ApprovalAttachmentServi
 import com.example.sideworks.approval.entity.Approval;
 import com.example.sideworks.approval.entity.ApprovalStatus;
 import com.example.sideworks.approval.entity.DocumentBehaviorType;
-import com.example.sideworks.approval.factory.ApprovalSubmissionFactory;
-import com.example.sideworks.approval.repository.ApprovalHistoryRepository;
-import com.example.sideworks.approval.repository.ApprovalCcRepository;
-import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.approval.service.ApprovalDocumentTypeService;
 import com.example.sideworks.approval.service.ApprovalParticipantResolver;
+import com.example.sideworks.approval.service.ApprovalSubmissionService;
 import com.example.sideworks.approval.service.ApprovalTemplateService;
 import com.example.sideworks.approval.validator.ApprovalSubmissionValidator;
 import com.example.sideworks.common.exception.BusinessException;
@@ -29,7 +26,6 @@ import com.example.sideworks.leave.repository.LeaveRequestRepository;
 import com.example.sideworks.user.entity.User;
 import com.example.sideworks.user.entity.UserStatus;
 import com.example.sideworks.user.repository.UserRepository;
-import com.example.sideworks.notification.service.ApprovalNotificationWorkflow;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -52,15 +48,11 @@ public class LeaveCancellationService {
     private final LeaveCancellationRepository cancellations;
     private final AnnualLeaveHistoryRepository histories;
     private final ApprovalRepository approvals;
-    private final ApprovalLineRepository lines;
-    private final ApprovalCcRepository approvalCcs;
-    private final ApprovalHistoryRepository approvalHistories;
-    private final ApprovalSubmissionFactory submissionFactory;
+    private final ApprovalSubmissionService submissions;
     private final ApprovalSubmissionValidator submissionValidator;
     private final ApprovalDocumentTypeService documentTypes;
     private final ApprovalAttachmentService attachments;
     private final Clock clock;
-    private final ApprovalNotificationWorkflow notificationWorkflow;
     private final ApprovalTemplateService templates;
 
     public List<ApprovedLeaveResponse> getCancelable(String loginId) {
@@ -117,17 +109,13 @@ public class LeaveCancellationService {
         submissionValidator.validateDocument(approval);
         submissionValidator.validateParticipants(approval, approvers, ccUsers);
         attachments.attachPrepared(approval, preparedFiles);
-        approval.submit(LocalDateTime.now(clock));
-        var approvalLines = submissionFactory.createLines(approval, approvers);
-        lines.saveAll(approvalLines);
-        if (!ccUsers.isEmpty()) approvalCcs.saveAll(submissionFactory.createCcs(approval, ccUsers));
-        approvalHistories.save(submissionFactory.createHistory(approval));
+        ApprovalSubmissionService.Submission submission = submissions.submit(approval, approvers, ccUsers);
         try {
             cancellations.saveAndFlush(LeaveCancellation.create(original, approval, input.reason().trim()));
         } catch (DataIntegrityViolationException exception) {
             throw new BusinessException(ErrorCode.LEAVE_CANCELLATION_PENDING);
         }
-        notificationWorkflow.onSubmitted(approval, approvalLines.getFirst(), ccUsers);
+        submissions.notifySubmitted(submission);
         return approval.getApprovalId();
     }
 

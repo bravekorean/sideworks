@@ -1,7 +1,7 @@
 package com.example.sideworks.attendance.service;
 
 import com.example.sideworks.approval.entity.Approval;
-import com.example.sideworks.approval.factory.ApprovalSubmissionFactory;
+import com.example.sideworks.approval.service.ApprovalSubmissionService;
 import com.example.sideworks.approval.repository.*;
 import com.example.sideworks.attendance.entity.*;
 import com.example.sideworks.attendance.repository.*;
@@ -30,16 +30,17 @@ class AttendanceCorrectionServiceTest {
     @Mock ApprovalRepository approvals;
     @Mock ApprovalLineRepository lines;
     @Mock ApprovalHistoryRepository approvalHistories;
-    @Mock ApprovalSubmissionFactory submissionFactory;
     @Mock com.example.sideworks.approval.attachment.service.ApprovalAttachmentService attachments;
     AttendanceCorrectionService service;
     @Mock com.example.sideworks.approval.service.ApprovalDocumentTypeService documentTypes;
 
     @BeforeEach void setUp() {
         service = new AttendanceCorrectionService(users, attendances, corrections, histories, policies,
-                approvals, lines, approvalHistories, submissionFactory,
-                Clock.fixed(Instant.parse("2026-09-16T09:00:00Z"), ZoneId.of("Asia/Seoul")), attachments, documentTypes,
-                org.mockito.Mockito.mock(com.example.sideworks.notification.service.ApprovalNotificationWorkflow.class));
+                approvals, new ApprovalSubmissionService(lines, org.mockito.Mockito.mock(ApprovalCcRepository.class),
+                        approvalHistories,
+                        org.mockito.Mockito.mock(com.example.sideworks.notification.service.ApprovalNotificationWorkflow.class),
+                        Clock.fixed(Instant.parse("2026-09-16T09:00:00Z"), ZoneId.of("Asia/Seoul"))),
+                Clock.fixed(Instant.parse("2026-09-16T09:00:00Z"), ZoneId.of("Asia/Seoul")), attachments, documentTypes);
     }
 
     @Test void 최종승인시_원본을_수정하고_이력을_저장한다() {
@@ -153,9 +154,6 @@ class AttendanceCorrectionServiceTest {
                 6L, "ATTENDANCE_CORRECTION", com.example.sideworks.approval.entity.DocumentBehaviorType.ATTENDANCE_CORRECTION, true);
         when(documentTypes.requireAttendanceCorrection()).thenReturn(type);
         Approval draft = Approval.createDraft(employee, "출근 기록 정정", "내용", type);
-        lenient().when(submissionFactory.createLines(any(), any())).thenReturn(List.of(
-                com.example.sideworks.approval.entity.ApprovalLine.create(draft, hr, 1,
-                        com.example.sideworks.approval.entity.ApprovalLineStatus.PENDING)));
         ReflectionTestUtils.setField(draft, "approvalId", 30L);
         when(approvals.save(any(Approval.class))).thenAnswer(invocation -> {
             Approval submitted = invocation.getArgument(0);

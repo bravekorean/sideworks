@@ -42,9 +42,8 @@ class LeaveCancellationServiceTest {
 
     private LeaveCancellationService service() {
         return new LeaveCancellationService(users, null, days, cancellations, histories,
-                null, null, null, null, null, null, null, null,
+                null, null, null, null, null,
                 Clock.fixed(Instant.parse("2026-09-24T00:00:00Z"), ZoneId.of("Asia/Seoul")),
-                org.mockito.Mockito.mock(com.example.sideworks.notification.service.ApprovalNotificationWorkflow.class),
                 org.mockito.Mockito.mock(com.example.sideworks.approval.service.ApprovalTemplateService.class));
     }
 

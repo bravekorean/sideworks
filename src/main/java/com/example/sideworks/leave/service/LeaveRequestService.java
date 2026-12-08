@@ -4,13 +4,10 @@ import com.example.sideworks.approval.attachment.service.ApprovalAttachmentServi
 import com.example.sideworks.approval.entity.Approval;
 import com.example.sideworks.approval.entity.ApprovalStatus;
 import com.example.sideworks.approval.entity.DocumentBehaviorType;
-import com.example.sideworks.approval.factory.ApprovalSubmissionFactory;
-import com.example.sideworks.approval.repository.ApprovalHistoryRepository;
-import com.example.sideworks.approval.repository.ApprovalCcRepository;
-import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.approval.service.ApprovalDocumentTypeService;
 import com.example.sideworks.approval.service.ApprovalParticipantResolver;
+import com.example.sideworks.approval.service.ApprovalSubmissionService;
 import com.example.sideworks.approval.service.ApprovalTemplateService;
 import com.example.sideworks.approval.validator.ApprovalSubmissionValidator;
 import com.example.sideworks.common.exception.BusinessException;
@@ -28,7 +25,6 @@ import com.example.sideworks.leave.repository.LeaveRequestRepository;
 import com.example.sideworks.user.entity.User;
 import com.example.sideworks.user.entity.UserStatus;
 import com.example.sideworks.user.repository.UserRepository;
-import com.example.sideworks.notification.service.ApprovalNotificationWorkflow;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -38,7 +34,6 @@ import org.springframework.web.multipart.MultipartFile;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -56,15 +51,11 @@ public class LeaveRequestService {
     private final LeaveRequestDayRepository days;
     private final LeaveRequestPolicy policy;
     private final ApprovalRepository approvals;
-    private final ApprovalLineRepository lines;
-    private final ApprovalCcRepository approvalCcs;
-    private final ApprovalHistoryRepository approvalHistories;
-    private final ApprovalSubmissionFactory submissionFactory;
+    private final ApprovalSubmissionService submissions;
     private final ApprovalSubmissionValidator submissionValidator;
     private final ApprovalDocumentTypeService documentTypes;
     private final ApprovalAttachmentService attachments;
     private final Clock clock;
-    private final ApprovalNotificationWorkflow notificationWorkflow;
     private final ApprovalTemplateService templates;
 
     @Transactional
@@ -98,17 +89,13 @@ public class LeaveRequestService {
         submissionValidator.validateDocument(approval);
         submissionValidator.validateParticipants(approval, approvers, ccUsers);
         attachments.attachPrepared(approval, preparedFiles);
-        approval.submit(LocalDateTime.now(clock));
-        var approvalLines = submissionFactory.createLines(approval, approvers);
-        lines.saveAll(approvalLines);
-        if (!ccUsers.isEmpty()) approvalCcs.saveAll(submissionFactory.createCcs(approval, ccUsers));
-        approvalHistories.save(submissionFactory.createHistory(approval));
+        ApprovalSubmissionService.Submission submission = submissions.submit(approval, approvers, ccUsers);
 
         LeaveRequest request = requests.save(LeaveRequest.create(user, approval, balance,
                 plan.totalDays(), input.reason().trim()));
         days.saveAll(plan.days().stream()
                 .map(day -> LeaveRequestDay.create(request, day.date(), day.period())).toList());
-        notificationWorkflow.onSubmitted(approval, approvalLines.getFirst(), ccUsers);
+        submissions.notifySubmitted(submission);
         return approval.getApprovalId();
     }
 
