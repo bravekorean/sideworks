@@ -1,8 +1,14 @@
 import apiClient from './apiClient'
+import { fetchAllPages } from './pagination'
 
 export async function getAvailableTemplates(page = 0, size = 30) {
   const response = await apiClient.get('/approval-templates', { params: { page, size } })
   return response.data
+}
+
+// 상신 화면의 템플릿 선택 목록은 페이지 없이 보여 주므로 모든 페이지를 읽는다.
+export function getAllAvailableTemplates() {
+  return fetchAllPages(getAvailableTemplates, { keyOf: (template) => template.approvalTemplateId })
 }
 
 export async function getManagedTemplates(page = 0, size = 30) {

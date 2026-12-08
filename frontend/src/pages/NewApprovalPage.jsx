@@ -18,7 +18,7 @@ import {
   submitLeaveCancellationDocument,
   submitLeaveRequestDocument,
 } from '../api/annualLeaveApi'
-import { getAvailableTemplates, resolveTemplate } from '../api/approvalTemplateApi'
+import { getAllAvailableTemplates, resolveTemplate } from '../api/approvalTemplateApi'
 
 function NewApprovalPage() {
   const { approvalId } = useParams()
@@ -71,8 +71,8 @@ function NewApprovalPage() {
 
   useEffect(() => {
     let active = true
-    getAvailableTemplates(0, 100).then((page) => {
-      if (active) { setTemplates(page.content); setTemplateError('') }
+    getAllAvailableTemplates().then((items) => {
+      if (active) { setTemplates(items); setTemplateError('') }
     }).catch((error) => {
       if (active) setTemplateError(error.response?.data?.message ?? '결재선 템플릿을 불러오지 못했습니다.')
     })
@@ -267,7 +267,11 @@ function NewApprovalPage() {
         : '템플릿 결재선을 불러왔습니다. 상신 전 직접 조정할 수 있습니다.')
     } catch (error) {
       setFeedback(error.response?.data?.message ?? '템플릿을 적용하지 못했습니다.')
-      getAvailableTemplates(0, 100).then((page) => setTemplates(page.content)).catch(() => {})
+      // 템플릿 상태가 바뀌었을 수 있어 목록을 다시 읽는다. 실패하면 오래된 목록이라는 사실을 알린다.
+      getAllAvailableTemplates().then((items) => { setTemplates(items); setTemplateError('') }).catch((refreshError) => {
+        setTemplateError(refreshError.response?.data?.message
+          ?? '결재선 템플릿 목록을 새로 불러오지 못했습니다. 화면의 목록이 최신이 아닐 수 있습니다.')
+      })
     }
   }
   const attachmentSize = attachments.reduce((sum, file) => sum + file.fileSize, 0)
