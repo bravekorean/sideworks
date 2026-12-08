@@ -16,7 +16,6 @@ import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
 import com.example.sideworks.user.entity.User;
-import com.example.sideworks.user.entity.UserRole;
 import com.example.sideworks.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -66,7 +65,7 @@ public class ApprovalQueryService {
     public Page<ApprovalListResponse> getManagedApprovals(String loginId, String keyword,
                                                          ApprovalStatus status, boolean blockedOnly, Pageable pageable) {
         User actor = findUserByLoginId(loginId);
-        if (actor.getUserRole() != UserRole.SUPER_ADMIN) {
+        if (!actor.isSuperAdmin()) {
             throw new BusinessException(ErrorCode.APPROVAL_MANAGEMENT_FORBIDDEN);
         }
         return approvalRepository.findForManagement(keyword, status, blockedOnly, today(), pageable);
@@ -120,7 +119,7 @@ public class ApprovalQueryService {
         }
 
         User user = findUserByLoginId(loginId);
-        boolean searchAll = user.getUserRole() == UserRole.SUPER_ADMIN;
+        boolean searchAll = user.isSuperAdmin();
 
         return approvalRepository.searchApprovals(
                 user.getUserId(),
@@ -169,7 +168,7 @@ public class ApprovalQueryService {
             User viewer,
             LocalDate today
     ) {
-        if (viewer.getUserRole() == UserRole.SUPER_ADMIN) {
+        if (viewer.isSuperAdmin()) {
             return approvalRepository
                     .findDetailHeaderByApprovalId(approvalId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.APPROVAL_NOT_FOUND));

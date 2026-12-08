@@ -136,7 +136,7 @@ class ApprovalQueryServiceActivityTest {
         var pageable = PageRequest.of(0, 20);
         Page<ApprovalListResponse> expected = Page.empty(pageable);
         when(userRepository.findByLoginId("admin")).thenReturn(Optional.of(admin));
-        when(admin.getUserRole()).thenReturn(UserRole.SUPER_ADMIN);
+        when(admin.isSuperAdmin()).thenReturn(true);
         when(approvalRepository.findForManagement("문서", null, true, java.time.LocalDate.of(2026, 11, 28), pageable)).thenReturn(expected);
 
         assertThat(queryService.getManagedApprovals("admin", "문서", null, true, pageable)).isSameAs(expected);
@@ -148,7 +148,7 @@ class ApprovalQueryServiceActivityTest {
         User user = mock(User.class);
         when(userRepository.findByLoginId("user")).thenReturn(Optional.of(user));
         for (UserRole role : List.of(UserRole.USER, UserRole.HR_MANAGER)) {
-            when(user.getUserRole()).thenReturn(role);
+            when(user.isSuperAdmin()).thenReturn(role == UserRole.SUPER_ADMIN);
             assertThatThrownBy(() -> queryService.getManagedApprovals("user", null, null, false, PageRequest.of(0, 20)))
                     .isInstanceOfSatisfying(com.example.sideworks.common.exception.BusinessException.class,
                             failure -> assertThat(failure.getErrorCode()).isEqualTo(
@@ -167,7 +167,7 @@ class ApprovalQueryServiceActivityTest {
 
         when(userRepository.findByLoginId(loginId)).thenReturn(Optional.of(user));
         when(user.getUserId()).thenReturn(userId);
-        when(user.getUserRole()).thenReturn(UserRole.USER);
+        when(user.isSuperAdmin()).thenReturn(false);
         when(approvalRepository.searchApprovals(userId, false, "홍길동", pageable))
                 .thenReturn(expected);
 

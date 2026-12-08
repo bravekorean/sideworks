@@ -81,6 +81,10 @@ public class User extends BaseTimeEntity {
         this.status = status;
     }
 
+    public boolean isSuperAdmin() {
+        return getUserRole() == UserRole.SUPER_ADMIN;
+    }
+
     public void changeRole(UserRole userRole) {
         this.userRole = userRole;
     }

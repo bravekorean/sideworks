@@ -15,7 +15,6 @@ import com.example.sideworks.department.entity.DepartmentStatus;
 import com.example.sideworks.department.repository.DepartmentRepository;
 import com.example.sideworks.user.entity.User;
 import com.example.sideworks.user.dto.UserDirectoryResponse;
-import com.example.sideworks.user.entity.UserRole;
 import com.example.sideworks.user.entity.UserStatus;
 import com.example.sideworks.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
@@ -44,7 +43,7 @@ public class ApprovalTemplateService {
     @Transactional(readOnly = true)
     public Page<UserDirectoryResponse> manageableMembers(String loginId, ApprovalTemplateScope scope,
                                                           Long departmentId, boolean reference, Pageable pageable) {
-        User actor = actor(loginId);
+        User actor = findUserByLoginId(loginId);
         if (scope == null || (scope == ApprovalTemplateScope.COMMON && departmentId != null)
                 || (scope == ApprovalTemplateScope.DEPARTMENT && departmentId == null)) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
@@ -63,8 +62,8 @@ public class ApprovalTemplateService {
 
     @Transactional(readOnly = true)
     public List<ApprovalTemplateDepartmentResponse> manageableDepartments(String loginId) {
-        User actor = actor(loginId);
-        List<Department> owned = actor.getUserRole() == UserRole.SUPER_ADMIN
+        User actor = findUserByLoginId(loginId);
+        List<Department> owned = actor.isSuperAdmin()
                 ? departments.findAllByStatusOrderByDepartmentNameAscDepartmentIdAsc(DepartmentStatus.ACTIVE)
                 : departments.findAllByManagerUserId(actor.getUserId()).stream()
                     .filter(department -> department.getStatus() == DepartmentStatus.ACTIVE).toList();
@@ -74,7 +73,7 @@ public class ApprovalTemplateService {
 
     @Transactional
     public Page<ApprovalTemplateResponse> available(String loginId, Pageable pageable) {
-        User actor = actor(loginId);
+        User actor = findUserByLoginId(loginId);
         Long departmentId = departmentId(actor);
         Page<ApprovalTemplate> page = templates.findVisible(ApprovalTemplateStatus.ACTIVE,
                 ApprovalTemplateScope.COMMON, departmentId, pageable);
@@ -83,20 +82,20 @@ public class ApprovalTemplateService {
 
     @Transactional
     public Page<ApprovalTemplateResponse> manageable(String loginId, Pageable pageable) {
-        User actor = actor(loginId);
+        User actor = findUserByLoginId(loginId);
         List<Long> departmentIds = managedDepartmentIds(actor);
-        if (actor.getUserRole() != UserRole.SUPER_ADMIN && departmentIds.isEmpty()) {
+        if (!actor.isSuperAdmin() && departmentIds.isEmpty()) {
             throw new BusinessException(ErrorCode.TEMPLATE_FORBIDDEN);
         }
         // 한 사용자가 여러 부서를 맡을 수 있으므로 관리 범위는 현재 manager_user_id로 판별한다.
-        Page<ApprovalTemplate> page = templates.findManageable(actor.getUserRole() == UserRole.SUPER_ADMIN,
+        Page<ApprovalTemplate> page = templates.findManageable(actor.isSuperAdmin(),
                 departmentIds.isEmpty() ? List.of(-1L) : departmentIds, pageable);
         return responses(page);
     }
 
     @Transactional
     public ApprovalTemplateResponse manageDetail(String loginId, Long id) {
-        User actor = actor(loginId);
+        User actor = findUserByLoginId(loginId);
         ApprovalTemplate template = template(id);
         requireManager(actor, template.getScope(), template.getDepartment());
         return response(template, lines.findAllByApprovalTemplate_ApprovalTemplateIdOrderByApprovalStepAsc(id),
@@ -105,7 +104,7 @@ public class ApprovalTemplateService {
 
     @Transactional
     public ApprovalTemplateResolveResponse resolve(String loginId, Long id) {
-        User actor = actor(loginId);
+        User actor = findUserByLoginId(loginId);
         ApprovalTemplate template = template(id);
         requireVisible(actor, template);
         if (template.getStatus() != ApprovalTemplateStatus.ACTIVE) {
@@ -130,7 +129,7 @@ public class ApprovalTemplateService {
 
     @Transactional
     public ApprovalTemplateResponse create(String loginId, ApprovalTemplateSaveRequest request) {
-        User actor = actor(loginId);
+        User actor = findUserByLoginId(loginId);
         Department department = requestedDepartment(request);
         requireManager(actor, request.scope(), department);
         Members members = validatedMembers(request, department);
@@ -149,7 +148,7 @@ public class ApprovalTemplateService {
 
     @Transactional
     public ApprovalTemplateResponse update(String loginId, Long id, ApprovalTemplateSaveRequest request) {
-        User actor = actor(loginId);
+        User actor = findUserByLoginId(loginId);
         ApprovalTemplate template = template(id);
         requireManager(actor, template.getScope(), template.getDepartment());
         requireVersion(template, request.version());
@@ -171,7 +170,7 @@ public class ApprovalTemplateService {
 
     @Transactional
     public void delete(String loginId, Long id, Long version) {
-        User actor = actor(loginId);
+        User actor = findUserByLoginId(loginId);
         ApprovalTemplate template = template(id);
         requireManager(actor, template.getScope(), template.getDepartment());
         requireVersion(template, version);
@@ -298,7 +297,7 @@ public class ApprovalTemplateService {
     }
 
     private void requireManager(User actor, ApprovalTemplateScope scope, Department department) {
-        if (actor.getUserRole() == UserRole.SUPER_ADMIN) return;
+        if (actor.isSuperAdmin()) return;
         if (scope != ApprovalTemplateScope.DEPARTMENT || department == null
                 || department.getStatus() != DepartmentStatus.ACTIVE
                 || !Objects.equals(department.getManagerUserId(), actor.getUserId())) {
@@ -329,7 +328,7 @@ public class ApprovalTemplateService {
         return templates.findWithDepartment(id).orElseThrow(() -> new BusinessException(ErrorCode.TEMPLATE_NOT_FOUND));
     }
 
-    private User actor(String loginId) {
+    private User findUserByLoginId(String loginId) {
         return users.findByLoginId(loginId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
     }
 

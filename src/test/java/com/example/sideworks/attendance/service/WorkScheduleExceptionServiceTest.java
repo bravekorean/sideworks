@@ -44,6 +44,7 @@ class WorkScheduleExceptionServiceTest {
         User u = mock(User.class);
         when(u.getStatus()).thenReturn(UserStatus.ACTIVE);
         when(u.getUserRole()).thenReturn(role);
+        lenient().when(u.isSuperAdmin()).thenReturn(role == UserRole.SUPER_ADMIN);
         return u;
     }
 }

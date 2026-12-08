@@ -27,20 +27,20 @@ public class AttendanceChangeHistory extends BaseCreatedEntity {
 
     public static AttendanceChangeHistory before(Long userId, Long actorId, Long approvalId,
             LocalDate date, Attendance original, String reason) {
-        AttendanceChangeHistory h = new AttendanceChangeHistory();
-        h.userId = userId;
-        h.actorId = actorId;
-        h.approvalId = approvalId;
-        h.source = approvalId == null ? "SUPER_ADMIN_DIRECT" : "APPROVAL";
-        h.attendanceDate = date;
-        h.reason = reason;
+        AttendanceChangeHistory history = new AttendanceChangeHistory();
+        history.userId = userId;
+        history.actorId = actorId;
+        history.approvalId = approvalId;
+        history.source = approvalId == null ? "SUPER_ADMIN_DIRECT" : "APPROVAL";
+        history.attendanceDate = date;
+        history.reason = reason;
         if (original != null) {
-            h.beforeCheckInAt = original.getCheckInAt();
-            h.beforeCheckOutAt = original.getCheckOutAt();
-            h.beforeLate = original.isLate();
-            h.beforeEarlyLeave = original.isEarlyLeave();
+            history.beforeCheckInAt = original.getCheckInAt();
+            history.beforeCheckOutAt = original.getCheckOutAt();
+            history.beforeLate = original.isLate();
+            history.beforeEarlyLeave = original.isEarlyLeave();
         }
-        return h;
+        return history;
     }
     public void recordAfter(Attendance changed) {
         this.afterCheckInAt = changed.getCheckInAt();

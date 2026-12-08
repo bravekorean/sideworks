@@ -37,56 +37,60 @@ public class AttendanceCorrectionService {
                         Long approverId, Long expectedAttendanceId, Long expectedVersion) {}
     public record Approver(Long userId, String userName) {}
     public record Snapshot(Long attendanceId, Long version, LocalDateTime checkInAt, LocalDateTime checkOutAt) {
-        static Snapshot from(Attendance a) {
-            return a == null ? new Snapshot(null, null, null, null)
-                    : new Snapshot(a.getAttendanceId(), a.getVersion(), a.getCheckInAt(), a.getCheckOutAt());
+        static Snapshot from(Attendance attendance) {
+            return attendance == null ? new Snapshot(null, null, null, null)
+                    : new Snapshot(attendance.getAttendanceId(), attendance.getVersion(),
+                    attendance.getCheckInAt(), attendance.getCheckOutAt());
         }
     }
     public record History(Long id, Long actorId, Long approvalId, String source, LocalDateTime createdAt,
             LocalDateTime beforeCheckInAt, LocalDateTime beforeCheckOutAt, Boolean beforeLate, Boolean beforeEarlyLeave,
             LocalDateTime afterCheckInAt, LocalDateTime afterCheckOutAt, boolean afterLate, boolean afterEarlyLeave, String reason) {
-        static History from(AttendanceChangeHistory h) {
-            return new History(h.getAttendanceChangeHistoryId(), h.getActorId(), h.getApprovalId(), h.getSource(), h.getCreatedAt(),
-                    h.getBeforeCheckInAt(), h.getBeforeCheckOutAt(), h.getBeforeLate(), h.getBeforeEarlyLeave(),
-                    h.getAfterCheckInAt(), h.getAfterCheckOutAt(), h.isAfterLate(), h.isAfterEarlyLeave(), h.getReason());
+        static History from(AttendanceChangeHistory history) {
+            return new History(history.getAttendanceChangeHistoryId(), history.getActorId(), history.getApprovalId(),
+                    history.getSource(), history.getCreatedAt(),
+                    history.getBeforeCheckInAt(), history.getBeforeCheckOutAt(),
+                    history.getBeforeLate(), history.getBeforeEarlyLeave(),
+                    history.getAfterCheckInAt(), history.getAfterCheckOutAt(),
+                    history.isAfterLate(), history.isAfterEarlyLeave(), history.getReason());
         }
     }
 
-    public List<Approver> approvers(String login) {
-        User actor = activeUser(login);
+    public List<Approver> approvers(String loginId) {
+        User actor = findActiveUser(loginId);
         return users.findAllByStatusAndUserRoleInOrderByUserNameAsc(UserStatus.ACTIVE,
                         List.of(UserRole.HR_MANAGER, UserRole.SUPER_ADMIN)).stream()
                 .filter(u -> !u.getUserId().equals(actor.getUserId()))
                 .map(u -> new Approver(u.getUserId(), u.getUserName())).toList();
     }
 
-    public Snapshot snapshot(String login, Long targetId, LocalDate date) {
-        User target = readableTarget(login, targetId);
+    public Snapshot snapshot(String loginId, Long targetId, LocalDate date) {
+        User target = readableTarget(loginId, targetId);
         validateDate(target, date);
         return Snapshot.from(attendances.findByUser_UserIdAndAttendanceDate(target.getUserId(), date).orElse(null));
     }
 
-    public List<History> history(String login, Long targetId, LocalDate date) {
-        User target = readableTarget(login, targetId);
+    public List<History> history(String loginId, Long targetId, LocalDate date) {
+        User target = readableTarget(loginId, targetId);
         validateDate(target, date);
         return histories.findAllByUserIdAndAttendanceDateOrderByAttendanceChangeHistoryIdDesc(target.getUserId(), date)
                 .stream().map(History::from).toList();
     }
 
     @Transactional
-    public Long submit(String login, Input input) {
-        return submitDocument(login, new DocumentInput(
+    public Long submit(String loginId, Input input) {
+        return submitDocument(loginId, new DocumentInput(
                 input == null ? null : "[근태 정정] " + input.date(), input), List.of());
     }
 
     @Transactional
-    public Long submitDocument(String login, DocumentInput document, List<MultipartFile> files) {
+    public Long submitDocument(String loginId, DocumentInput document, List<MultipartFile> files) {
         if (document == null || document.title() == null || document.title().isBlank()
                 || document.title().trim().length() > 200) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         Input input = document.correction();
-        User actor = activeUser(login);
+        User actor = findActiveUser(loginId);
         users.lockAttendanceOwner(actor.getUserId());
         validate(actor, input);
         if (input.approverId() == null) throw new BusinessException(ErrorCode.INVALID_APPROVER);
@@ -106,7 +110,7 @@ public class AttendanceCorrectionService {
                 documentTypes.requireAttendanceCorrection()));
         // 첨부는 DRAFT에서 저장한다. 업로드·상신 중 실패하면 동일 트랜잭션의 문서와 파일을 롤백한다.
         if (files != null && !files.isEmpty()) {
-            attachments.upload(approval.getApprovalId(), login, files);
+            attachments.upload(approval.getApprovalId(), loginId, files);
         }
         ApprovalSubmissionService.Submission submission = submissions.submit(approval, List.of(approver), List.of());
         try {
@@ -122,17 +126,17 @@ public class AttendanceCorrectionService {
     // 기존 결재의 트랜잭션 안에서만 실행한다. 이후 결재 저장이 실패해도 근태·이력이 함께 롤백된다.
     @Transactional(propagation = Propagation.MANDATORY)
     public void onDecision(Approval approval, User actor, boolean approved) {
-        corrections.findByApproval_ApprovalId(approval.getApprovalId()).ifPresent(c -> {
-            if (!isHr(actor) || actor.getUserId().equals(c.getUser().getUserId()))
+        corrections.findByApproval_ApprovalId(approval.getApprovalId()).ifPresent(correction -> {
+            if (!isHr(actor) || actor.getUserId().equals(correction.getUser().getUserId()))
                 throw new BusinessException(ErrorCode.ATTENDANCE_CHANGE_FORBIDDEN);
             if (approved) {
-                users.lockAttendanceOwner(c.getUser().getUserId());
-                Attendance original = lockedRecord(c.getUser().getUserId(), c.getAttendanceDate());
-                if (!c.matches(original)) throw new BusinessException(ErrorCode.ATTENDANCE_CORRECTION_STALE);
-                apply(c.getUser(), actor, approval.getApprovalId(), c.getAttendanceDate(), original,
-                        c.getRequestedCheckInAt(), c.getRequestedCheckOutAt(), c.getReason());
+                users.lockAttendanceOwner(correction.getUser().getUserId());
+                Attendance original = lockedRecord(correction.getUser().getUserId(), correction.getAttendanceDate());
+                if (!correction.matches(original)) throw new BusinessException(ErrorCode.ATTENDANCE_CORRECTION_STALE);
+                apply(correction.getUser(), actor, approval.getApprovalId(), correction.getAttendanceDate(), original,
+                        correction.getRequestedCheckInAt(), correction.getRequestedCheckOutAt(), correction.getReason());
             }
-            c.finish();
+            correction.finish();
         });
     }
 
@@ -142,9 +146,9 @@ public class AttendanceCorrectionService {
     }
 
     @Transactional
-    public Snapshot direct(String login, Long userId, Input input) {
-        User actor = activeUser(login);
-        if (actor.getUserRole() != UserRole.SUPER_ADMIN)
+    public Snapshot direct(String loginId, Long userId, Input input) {
+        User actor = findActiveUser(loginId);
+        if (!actor.isSuperAdmin())
             throw new BusinessException(ErrorCode.ATTENDANCE_CHANGE_FORBIDDEN);
         User target = users.lockAttendanceOwner(userId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         validate(target, input);
@@ -158,7 +162,7 @@ public class AttendanceCorrectionService {
 
     private Attendance apply(User target, User actor, Long approvalId, LocalDate date, Attendance original,
                              LocalDateTime checkIn, LocalDateTime checkOut, String reason) {
-        AttendanceChangeHistory h = AttendanceChangeHistory.before(target.getUserId(), actor.getUserId(), approvalId,
+        AttendanceChangeHistory history = AttendanceChangeHistory.before(target.getUserId(), actor.getUserId(), approvalId,
                 date, original, reason);
         Attendance changed = original;
         if (changed == null) {
@@ -169,8 +173,8 @@ public class AttendanceCorrectionService {
         }
         changed.correct(checkIn, checkOut);
         attendances.saveAndFlush(changed);
-        h.recordAfter(changed);
-        histories.save(h);
+        history.recordAfter(changed);
+        histories.save(history);
         AttendanceAudit.afterCommit(approvalId == null ? "ATTENDANCE_DIRECT_CORRECTION" : "ATTENDANCE_CORRECTION_APPROVED",
                 actor.getUserId(), target.getUserId());
         return changed;
@@ -180,22 +184,22 @@ public class AttendanceCorrectionService {
         return attendances.findByUserIdAndAttendanceDateForUpdate(userId, date).orElse(null);
     }
 
-    private User readableTarget(String login, Long targetId) {
-        User actor = activeUser(login);
+    private User readableTarget(String loginId, Long targetId) {
+        User actor = findActiveUser(loginId);
         if (targetId == null || targetId.equals(actor.getUserId())) return actor;
         // 상세 사유·이력은 부서장 집계 조회 권한으로 공개하지 않는다.
         if (!isHr(actor)) throw new BusinessException(ErrorCode.ATTENDANCE_VIEW_FORBIDDEN);
         return users.findById(targetId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
     }
 
-    private User activeUser(String login) {
-        User user = users.findByLoginId(login).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+    private User findActiveUser(String loginId) {
+        User user = users.findByLoginId(loginId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         if (user.getStatus() != UserStatus.ACTIVE) throw new BusinessException(ErrorCode.ACCOUNT_NOT_ACTIVE);
         return user;
     }
     private boolean isHr(User user) {
         return user.getStatus() == UserStatus.ACTIVE
-                && (user.getUserRole() == UserRole.HR_MANAGER || user.getUserRole() == UserRole.SUPER_ADMIN);
+                && (user.getUserRole() == UserRole.HR_MANAGER || user.isSuperAdmin());
     }
     private void validate(User user, Input input) {
         if (input == null) throw new BusinessException(ErrorCode.INVALID_REQUEST);

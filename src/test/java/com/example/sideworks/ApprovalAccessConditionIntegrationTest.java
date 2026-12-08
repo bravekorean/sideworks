@@ -4,6 +4,7 @@ import com.example.sideworks.approval.dto.ApprovalActivityResponse;
 import com.example.sideworks.approval.dto.ApprovalListResponse;
 import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.support.MySqlTestcontainersConfig;
+import com.example.sideworks.support.RecordingStatementInspector;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -128,8 +130,17 @@ class ApprovalAccessConditionIntegrationTest {
         snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         EXPECTED.forEach((user, expected) -> {
             // 정확히 문서 수만큼 요청하면 최신 이력 구간(QueryDSL 접근 조건)에서 채워진다. 이력 시각이 가장 최신이다.
-            List<ApprovalActivityResponse> probed = snapshot.execute(ignored ->
-                    approvals.findLatestActivitiesByUserId(user, expected.size()));
+            RecordingStatementInspector.start();
+            List<ApprovalActivityResponse> probed;
+            List<String> statements;
+            try {
+                probed = snapshot.execute(ignored -> approvals.findLatestActivitiesByUserId(user, expected.size()));
+            } finally {
+                statements = RecordingStatementInspector.stop();
+            }
+            // 구간에서 덜 채우면 UNION으로 다시 읽어 결과가 맞아 보이므로, QueryDSL 조건 회귀를 가리지 않게 경로를 단언한다.
+            assertThat(statements).as("대시보드 최근 활동은 최신 구간에서 끝나야 한다 user=%d", user)
+                    .noneMatch(sql -> sql.toLowerCase(Locale.ROOT).contains("with visible"));
             assertThat(ids(probed.stream().map(ApprovalActivityResponse::getApprovalId).toList()))
                     .as("대시보드 최근 활동 user=%d", user).isEqualTo(new TreeSet<>(expected));
 

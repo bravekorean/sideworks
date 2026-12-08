@@ -123,7 +123,7 @@ class ApprovalQueryServiceDetailTest {
 
     private User viewer(UserRole role) {
         User viewer = mock(User.class);
-        when(viewer.getUserRole()).thenReturn(role);
+        when(viewer.isSuperAdmin()).thenReturn(role == UserRole.SUPER_ADMIN);
         return viewer;
     }
 

@@ -41,7 +41,7 @@ public class AttendanceManagementService {
             throw new BusinessException(ErrorCode.ATTENDANCE_VIEW_FORBIDDEN);
         }
         boolean all = viewer.getUserRole() == UserRole.HR_MANAGER
-                || viewer.getUserRole() == UserRole.SUPER_ADMIN;
+                || viewer.isSuperAdmin();
         List<Department> departments = departmentRepository
                 .findAllByStatusOrderByDepartmentNameAscDepartmentIdAsc(DepartmentStatus.ACTIVE);
         Set<Long> allowed = new HashSet<>();
