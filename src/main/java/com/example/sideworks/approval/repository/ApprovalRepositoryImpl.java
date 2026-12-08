@@ -50,26 +50,8 @@ public class ApprovalRepositoryImpl implements ApprovalRepositoryCustom {
     private static final int DEEP_PAGE_MAX_WINDOW = 5_000;
     private static final int DEEP_PAGE_WINDOW_MARGIN = 2;
 
-    // 접근 가능한 문서 ID를 역할별 인덱스로 모은 뒤 이력을 조인한다.
-    // JPQL/QueryDSL은 UNION과 CTE를 생성하지 않으므로 이 경로만 네이티브 SQL로 둔다.
-    // 반환 컬럼·정렬·임시저장 권한은 accessibleByUser와 동일해야 한다.
-    private static final String VISIBLE_APPROVALS_CTE = """
-            with visible as (
-                select a.approval_id from approvaltbl a where a.writer_id = :userId
-                union
-                select l.approval_id from approval_linetbl l
-                join approvaltbl a on a.approval_id = l.approval_id
-                where l.approver_id = :userId and a.approval_status <> 'DRAFT'
-                union
-                select l.approval_id from approval_linetbl l
-                join approvaltbl a on a.approval_id = l.approval_id
-                where l.processed_by_id = :userId and a.approval_status <> 'DRAFT'
-                union
-                select c.approval_id from approval_cctbl c
-                join approvaltbl a on a.approval_id = c.approval_id
-                where c.user_id = :userId and a.approval_status <> 'DRAFT'
-            )
-            """;
+    // 접근 가능한 문서 ID를 역할별 인덱스로 모은 뒤(ApprovalAccessConditions의 UNION 형태) 이력을 조인한다.
+    private static final String VISIBLE_APPROVALS_CTE = ApprovalAccessConditions.NATIVE_VISIBLE_APPROVALS_CTE;
 
     private static final String VISIBLE_ACTIVITIES_PAGE_SQL = VISIBLE_APPROVALS_CTE + """
             , latest as (
@@ -88,7 +70,7 @@ public class ApprovalRepositoryImpl implements ApprovalRepositoryCustom {
             """;
 
     // 깊은 페이지용 최신 구간 탐색. 구간은 ID만 읽어 정렬 인덱스만으로 끝나게 하고(커버링), 구간 안에서만
-    // accessibleByUser와 같은 접근 조건을 판정한다. ID 목록을 IN으로 넘기면 구간이 커질수록 바인딩 비용이 커서
+    // ApprovalAccessConditions의 EXISTS 형태로 접근 조건을 판정한다. ID 목록을 IN으로 넘기면 구간이 커질수록 바인딩 비용이 커서
     // 한 문장으로 둔다. 인덱스 힌트는 두지 않는다(인덱스가 없는 DB에서도 느릴 뿐 결과는 같다).
     private static final String LATEST_WINDOW_ACTIVITIES_PAGE_SQL = """
             with latest as (
@@ -100,12 +82,7 @@ public class ApprovalRepositoryImpl implements ApprovalRepositoryCustom {
                 from latest w
                 join approval_historytbl h on h.approval_history_id = w.approval_history_id
                 join approvaltbl a on a.approval_id = h.approval_id
-                where a.writer_id = :userId
-                   or (a.approval_status <> 'DRAFT' and (
-                        exists (select 1 from approval_linetbl l where l.approval_id = a.approval_id
-                                and (l.approver_id = :userId or l.processed_by_id = :userId))
-                        or exists (select 1 from approval_cctbl c where c.approval_id = a.approval_id
-                                and c.user_id = :userId)))
+                where %s
                 order by h.created_at desc, h.approval_history_id desc
                 limit :limit offset :offset
             )
@@ -115,7 +92,7 @@ public class ApprovalRepositoryImpl implements ApprovalRepositoryCustom {
             join approvaltbl a on a.approval_id = h.approval_id
             join usertbl u on u.user_id = h.actor_id
             order by h.created_at desc, h.approval_history_id desc
-            """;
+            """.formatted(ApprovalAccessConditions.NATIVE_PARTICIPANT_CONDITION);
 
     private static final String VISIBLE_ACTIVITIES_COUNT_SQL =VISIBLE_APPROVALS_CTE + """
             select count(*)
@@ -805,57 +782,11 @@ public class ApprovalRepositoryImpl implements ApprovalRepositoryCustom {
     }
 
     private BooleanExpression accessibleByUser(Long approvalId, Long userId) {
-        BooleanExpression isApprover = JPAExpressions
-                .selectOne()
-                .from(approvalLine)
-                .where(
-                        approvalLine.approval.approvalId.eq(approvalId),
-                        approvalLine.approver.userId.eq(userId)
-                                .or(approvalLine.processedBy.userId.eq(userId))
-                )
-                .exists();
-
-        BooleanExpression isCcUser = JPAExpressions
-                .selectOne()
-                .from(approvalCc)
-                .where(
-                        approvalCc.approval.approvalId.eq(approvalId),
-                        approvalCc.ccUser.userId.eq(userId)
-                )
-                .exists();
-
-        return approval.writer.userId.eq(userId)
-                .or(
-                        approval.approvalStatus.ne(ApprovalStatus.DRAFT)
-                                .and(isApprover.or(isCcUser))
-                );
+        return ApprovalAccessConditions.participantOf(approval, approvalId, userId);
     }
 
     private BooleanExpression accessibleByUser(Long userId) {
-        BooleanExpression isApprover = JPAExpressions
-                .selectOne()
-                .from(approvalLine)
-                .where(
-                        approvalLine.approval.approvalId.eq(approval.approvalId),
-                        approvalLine.approver.userId.eq(userId)
-                                .or(approvalLine.processedBy.userId.eq(userId))
-                )
-                .exists();
-
-        BooleanExpression isCcUser = JPAExpressions
-                .selectOne()
-                .from(approvalCc)
-                .where(
-                        approvalCc.approval.approvalId.eq(approval.approvalId),
-                        approvalCc.ccUser.userId.eq(userId)
-                )
-                .exists();
-
-        return approval.writer.userId.eq(userId)
-                .or(
-                        approval.approvalStatus.ne(ApprovalStatus.DRAFT)
-                                .and(isApprover.or(isCcUser))
-                );
+        return ApprovalAccessConditions.participantOf(approval, userId);
     }
 
     // 대결 기간 동안 대결자는 지금 처리할 문서의 상세를 볼 수 있다. 처리한 뒤에는 processedBy로 계속 볼 수 있다.
