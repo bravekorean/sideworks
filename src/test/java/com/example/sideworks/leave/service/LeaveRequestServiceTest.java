@@ -51,9 +51,8 @@ class LeaveRequestServiceTest {
 
     private LeaveRequestService service() {
         return new LeaveRequestService(users, balanceService, balances, histories, requests, days, policy,
-                approvals, null, null, null, null, null, null, null,
+                approvals, null, null, null, null,
                 Clock.fixed(Instant.parse("2026-09-24T00:00:00Z"), ZoneId.of("Asia/Seoul")),
-                org.mockito.Mockito.mock(com.example.sideworks.notification.service.ApprovalNotificationWorkflow.class),
                 org.mockito.Mockito.mock(com.example.sideworks.approval.service.ApprovalTemplateService.class));
     }
 

@@ -5,7 +5,6 @@ import com.example.sideworks.approval.attachment.storage.FileStorage;
 import com.example.sideworks.approval.dto.ApprovalDetailHeaderResponse;
 import com.example.sideworks.approval.dto.ApprovalDetailResponse;
 import com.example.sideworks.approval.entity.ApprovalStatus;
-import com.example.sideworks.approval.factory.ApprovalSubmissionFactory;
 import com.example.sideworks.approval.repository.ApprovalCcRepository;
 import com.example.sideworks.approval.repository.ApprovalHistoryRepository;
 import com.example.sideworks.approval.repository.ApprovalLineRepository;
@@ -57,7 +56,7 @@ class ApprovalServiceDetailTest {
     @Mock
     private ApprovalSubmissionValidator submissionValidator;
     @Mock
-    private ApprovalSubmissionFactory submissionFactory;
+    private ApprovalSubmissionService submissionService;
 
     private ApprovalService approvalService;
 
@@ -67,12 +66,11 @@ class ApprovalServiceDetailTest {
                 approvalRepository,
                 userRepository,
                 approvalLineRepository,
-                approvalCcRepository,
                 approvalHistoryRepository,
                 attachmentRepository,
                 fileStorage,
                 submissionValidator,
-                submissionFactory,
+                submissionService,
                 org.mockito.Mockito.mock(com.example.sideworks.attendance.service.AttendanceCorrectionService.class),
                 org.mockito.Mockito.mock(com.example.sideworks.leave.service.LeaveRequestService.class),
                 org.mockito.Mockito.mock(com.example.sideworks.leave.service.LeaveCancellationService.class),

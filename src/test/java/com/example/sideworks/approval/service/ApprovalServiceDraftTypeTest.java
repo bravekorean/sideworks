@@ -31,7 +31,7 @@ class ApprovalServiceDraftTypeTest {
     private ApprovalService service;
 
     @BeforeEach void setUp() {
-        service = new ApprovalService(approvals, users, null, null, null, null, null, null, null, null,
+        service = new ApprovalService(approvals, users, null, null, null, null, null, null, null,
                 null, null, new ApprovalDocumentTypeService(types),
                 org.mockito.Mockito.mock(com.example.sideworks.notification.service.ApprovalNotificationWorkflow.class),
                 org.mockito.Mockito.mock(ApprovalTemplateService.class),

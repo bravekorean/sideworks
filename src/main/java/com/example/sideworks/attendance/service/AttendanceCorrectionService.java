@@ -2,15 +2,14 @@ package com.example.sideworks.attendance.service;
 
 import com.example.sideworks.approval.entity.*;
 import com.example.sideworks.approval.attachment.service.ApprovalAttachmentService;
-import com.example.sideworks.approval.factory.ApprovalSubmissionFactory;
 import com.example.sideworks.approval.service.ApprovalDocumentTypeService;
+import com.example.sideworks.approval.service.ApprovalSubmissionService;
 import com.example.sideworks.approval.repository.*;
 import com.example.sideworks.attendance.entity.*;
 import com.example.sideworks.attendance.repository.*;
 import com.example.sideworks.common.exception.*;
 import com.example.sideworks.user.entity.*;
 import com.example.sideworks.user.repository.UserRepository;
-import com.example.sideworks.notification.service.ApprovalNotificationWorkflow;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -27,13 +26,10 @@ public class AttendanceCorrectionService {
     private final AttendanceChangeHistoryRepository histories;
     private final WorkPolicyRepository policies;
     private final ApprovalRepository approvals;
-    private final ApprovalLineRepository lines;
-    private final ApprovalHistoryRepository approvalHistories;
-    private final ApprovalSubmissionFactory submissionFactory;
+    private final ApprovalSubmissionService submissions;
     private final Clock clock;
     private final ApprovalAttachmentService attachments;
     private final ApprovalDocumentTypeService documentTypes;
-    private final ApprovalNotificationWorkflow notificationWorkflow;
 
     public record DocumentInput(String title, Input correction) {}
 
@@ -112,17 +108,14 @@ public class AttendanceCorrectionService {
         if (files != null && !files.isEmpty()) {
             attachments.upload(approval.getApprovalId(), login, files);
         }
-        approval.submit(LocalDateTime.now(clock));
-        var approvalLines = submissionFactory.createLines(approval, List.of(approver));
-        lines.saveAll(approvalLines);
-        approvalHistories.save(submissionFactory.createHistory(approval));
+        ApprovalSubmissionService.Submission submission = submissions.submit(approval, List.of(approver), List.of());
         try {
             corrections.saveAndFlush(AttendanceCorrection.create(actor, approval, input.date(), original,
                     input.checkInAt(), input.checkOutAt(), input.reason().trim()));
         } catch (DataIntegrityViolationException e) {
             throw new BusinessException(ErrorCode.ATTENDANCE_CORRECTION_PENDING);
         }
-        notificationWorkflow.onSubmitted(approval, approvalLines.getFirst(), List.of());
+        submissions.notifySubmitted(submission);
         return approval.getApprovalId();
     }
 

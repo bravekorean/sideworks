@@ -2,7 +2,7 @@ package com.example.sideworks.leave.service;
 
 import com.example.sideworks.approval.attachment.service.ApprovalAttachmentService;
 import com.example.sideworks.approval.entity.*;
-import com.example.sideworks.approval.factory.ApprovalSubmissionFactory;
+import com.example.sideworks.approval.service.ApprovalSubmissionService;
 import com.example.sideworks.approval.repository.*;
 import com.example.sideworks.approval.service.ApprovalDocumentTypeService;
 import com.example.sideworks.approval.service.ApprovalTemplateService;
@@ -52,8 +52,9 @@ class LeaveRequestMultiStepTest {
         ApprovalTemplateService templates = mock(ApprovalTemplateService.class);
         Clock clock = Clock.fixed(Instant.parse("2026-09-24T00:00:00Z"), ZoneId.of("Asia/Seoul"));
         LeaveRequestService service = new LeaveRequestService(users, balanceService, balances, histories,
-                requests, days, policy, approvals, lines, ccs, approvalHistories,
-                new ApprovalSubmissionFactory(), validator, documentTypes, attachments, clock, notifications, templates);
+                requests, days, policy, approvals,
+                new ApprovalSubmissionService(lines, ccs, approvalHistories, notifications, clock),
+                validator, documentTypes, attachments, clock, templates);
 
         User writer = user(1L);
         when(writer.getLoginId()).thenReturn("writer");

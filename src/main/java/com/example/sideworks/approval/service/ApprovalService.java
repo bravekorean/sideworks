@@ -18,13 +18,10 @@ import com.example.sideworks.approval.dto.ApprovalTerminateRequest;
 import com.example.sideworks.approval.entity.Approval;
 import com.example.sideworks.approval.entity.DocumentBehaviorType;
 import com.example.sideworks.approval.entity.ApprovalActionType;
-import com.example.sideworks.approval.entity.ApprovalCc;
 import com.example.sideworks.approval.entity.ApprovalHistory;
 import com.example.sideworks.approval.entity.ApprovalLine;
 import com.example.sideworks.approval.entity.ApprovalLineStatus;
 import com.example.sideworks.approval.entity.ApprovalStatus;
-import com.example.sideworks.approval.factory.ApprovalSubmissionFactory;
-import com.example.sideworks.approval.repository.ApprovalCcRepository;
 import com.example.sideworks.approval.repository.ApprovalHistoryRepository;
 import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
@@ -51,10 +48,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -69,12 +63,11 @@ public class ApprovalService {
     private final ApprovalRepository approvalRepository;
     private final UserRepository userRepository;
     private final ApprovalLineRepository approvalLineRepository;
-    private final ApprovalCcRepository approvalCcRepository;
     private final ApprovalHistoryRepository approvalHistoryRepository;
     private final ApprovalAttachmentRepository attachmentRepository;
     private final FileStorage fileStorage;
     private final ApprovalSubmissionValidator submissionValidator;
-    private final ApprovalSubmissionFactory submissionFactory;
+    private final ApprovalSubmissionService submissionService;
     private final com.example.sideworks.attendance.service.AttendanceCorrectionService attendanceCorrections;
     private final com.example.sideworks.leave.service.LeaveRequestService leaveRequests;
     private final com.example.sideworks.leave.service.LeaveCancellationService leaveCancellations;
@@ -176,21 +169,13 @@ public class ApprovalService {
         List<Long> approverIds = request.getApproverIds();
         List<Long> ccUserIds = normalizeCcUserIds(request.getCcUserIds());
 
-        List<User> approvers = findUsersInOrder(approverIds);
-        List<User> ccUsers = findUsersInOrder(ccUserIds);
+        // 일반 결재는 존재하지 않는 참여자를 USER_NOT_FOUND로 알린다(휴가 문서는 INVALID_APPROVER·INVALID_CC_USER).
+        List<User> approvers = ApprovalParticipantResolver.findInOrder(userRepository, approverIds, ErrorCode.USER_NOT_FOUND);
+        List<User> ccUsers = ApprovalParticipantResolver.findInOrder(userRepository, ccUserIds, ErrorCode.USER_NOT_FOUND);
 
         submissionValidator.validateParticipants(approval, approvers, ccUsers);
 
-        List<ApprovalLine> approvalLines = submissionFactory.createLines(approval, approvers);
-        List<ApprovalCc> approvalCcs = submissionFactory.createCcs(
-                approval,
-                ccUsers
-        );
-        ApprovalHistory history = submissionFactory.createHistory(approval);
-
-        approval.submit(LocalDateTime.now(clock));
-        saveSubmissionDetails(approvalLines, approvalCcs, history);
-        notificationWorkflow.onSubmitted(approval, approvalLines.getFirst(), ccUsers);
+        submissionService.notifySubmitted(submissionService.submit(approval, approvers, ccUsers));
     }
 
     private void validateGeneralDraft(Approval approval) {
@@ -465,40 +450,6 @@ public class ApprovalService {
 
     private List<Long> normalizeCcUserIds(List<Long> ccUserIds) {
         return ccUserIds == null ? List.of() : ccUserIds;
-    }
-
-    private List<User> findUsersInOrder(List<Long> userIds) {
-        if (userIds.isEmpty()) {
-            return List.of();
-        }
-
-        List<User> users = userRepository.findAllById(userIds);
-
-        if (users.size() != userIds.size()) {
-            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
-        }
-
-        Map<Long, User> userMap = new HashMap<>();
-        for (User user : users) {
-            userMap.put(user.getUserId(), user);
-        }
-
-        List<User> orderedUsers = new ArrayList<>(userIds.size());
-        for (Long userId : userIds) {
-            orderedUsers.add(userMap.get(userId));
-        }
-
-        return orderedUsers;
-    }
-
-    private void saveSubmissionDetails(List<ApprovalLine> approvalLines, List<ApprovalCc> approvalCcs, ApprovalHistory history) {
-        approvalLineRepository.saveAll(approvalLines);
-
-        if (!approvalCcs.isEmpty()) {
-            approvalCcRepository.saveAll(approvalCcs);
-        }
-
-        approvalHistoryRepository.save(history);
     }
 
     private static void requireSuperAdmin(User actor) {

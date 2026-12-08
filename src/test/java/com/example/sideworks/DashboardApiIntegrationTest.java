@@ -2,7 +2,7 @@ package com.example.sideworks;
 
 import com.example.sideworks.approval.attachment.storage.FileStorage;
 import com.example.sideworks.approval.controller.ApprovalController;
-import com.example.sideworks.approval.factory.ApprovalSubmissionFactory;
+import com.example.sideworks.approval.service.ApprovalSubmissionService;
 import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.approval.service.ApprovalDelegationService;
 import com.example.sideworks.approval.service.ApprovalDocumentTypeService;
@@ -66,7 +66,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @MockitoBean(types = {
-        FileStorage.class, ApprovalSubmissionValidator.class, ApprovalSubmissionFactory.class,
+        FileStorage.class, ApprovalSubmissionValidator.class, ApprovalSubmissionService.class,
         AttendanceCorrectionService.class, LeaveRequestService.class, LeaveCancellationService.class,
         ApprovalDocumentTypeService.class, ApprovalNotificationWorkflow.class,
         ApprovalTemplateService.class, ApprovalDelegationService.class
