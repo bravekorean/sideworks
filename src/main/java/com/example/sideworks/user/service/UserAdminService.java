@@ -186,7 +186,7 @@ public class UserAdminService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
-        if (user.getUserRole() == UserRole.SUPER_ADMIN) {
+        if (user.isSuperAdmin()) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
 

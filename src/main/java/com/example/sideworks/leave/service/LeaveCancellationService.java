@@ -37,6 +37,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -67,7 +68,7 @@ public class LeaveCancellationService {
                     if (entries.isEmpty() || !entries.getFirst().getLeaveDate().isAfter(LocalDate.now(clock))) return null;
                     return new ApprovedLeaveResponse(request.getLeaveRequestId(), entries.getFirst().getLeaveDate(),
                             entries.getLast().getLeaveDate(), entries.getFirst().getLeavePeriod(), request.getTotalDays());
-                }).filter(java.util.Objects::nonNull).toList();
+                }).filter(Objects::nonNull).toList();
     }
 
     @Transactional

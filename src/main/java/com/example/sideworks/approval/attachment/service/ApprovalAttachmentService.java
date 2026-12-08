@@ -10,7 +10,6 @@ import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
 import com.example.sideworks.user.entity.User;
-import com.example.sideworks.user.entity.UserRole;
 import com.example.sideworks.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
@@ -150,7 +149,7 @@ public class ApprovalAttachmentService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.APPROVAL_NOT_FOUND));
 
         boolean directlyAccessible = approval.isWriter(viewer.getUserId())
-                || viewer.getUserRole() == UserRole.SUPER_ADMIN;
+                || viewer.isSuperAdmin();
         if (!directlyAccessible && approvalRepository
                 .findAccessibleDetailHeader(approvalId, viewer.getUserId(), LocalDate.now(clock)).isEmpty()) {
             throw new BusinessException(ErrorCode.APPROVAL_NOT_FOUND);

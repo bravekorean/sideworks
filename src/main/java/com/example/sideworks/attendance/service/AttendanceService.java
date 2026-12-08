@@ -6,9 +6,11 @@ import com.example.sideworks.attendance.entity.Attendance;
 import com.example.sideworks.attendance.entity.WorkPolicy;
 import com.example.sideworks.attendance.entity.WorkPolicyDay;
 import com.example.sideworks.attendance.entity.WorkPolicyStatus;
+import com.example.sideworks.attendance.entity.WorkScheduleException;
 import com.example.sideworks.attendance.repository.AttendanceRepository;
 import com.example.sideworks.attendance.repository.WorkPolicyDayRepository;
 import com.example.sideworks.attendance.repository.WorkPolicyRepository;
+import com.example.sideworks.attendance.repository.WorkScheduleExceptionRepository;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
 import com.example.sideworks.user.entity.User;
@@ -45,13 +47,13 @@ public class AttendanceService {
     private final UserRepository userRepository;
     private final Clock clock;
     private final AttendanceProperties attendanceProperties;
-    private final com.example.sideworks.attendance.repository.WorkScheduleExceptionRepository scheduleExceptions;
+    private final WorkScheduleExceptionRepository scheduleExceptions;
 
     @Transactional
     public AttendanceDailyResponse checkIn(String loginId) {
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDate today = now.toLocalDate();
-        User user = getActiveUser(loginId);
+        User user = findActiveUser(loginId);
         userRepository.lockAttendanceOwner(user.getUserId());
         WorkPolicy policy = getApplicablePolicy(today);
 
@@ -81,7 +83,7 @@ public class AttendanceService {
     public AttendanceDailyResponse checkOut(String loginId) {
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDate today = now.toLocalDate();
-        User user = getActiveUser(loginId);
+        User user = findActiveUser(loginId);
         userRepository.lockAttendanceOwner(user.getUserId());
 
         Attendance attendance = attendanceRepository
@@ -99,7 +101,7 @@ public class AttendanceService {
     public AttendanceDailyResponse getToday(String loginId) {
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDate today = now.toLocalDate();
-        User user = getActiveUser(loginId);
+        User user = findActiveUser(loginId);
 
         return attendanceRepository.findByUser_UserIdAndAttendanceDate(user.getUserId(), today)
                 .map(AttendanceDailyResponse::from)
@@ -107,7 +109,7 @@ public class AttendanceService {
     }
 
     public List<AttendanceDailyResponse> getMonthly(String loginId, int year, int month) {
-        User user = getActiveUser(loginId);
+        User user = findActiveUser(loginId);
         YearMonth yearMonth = getYearMonth(year, month);
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDate rangeStart = yearMonth.atDay(1);
@@ -146,9 +148,9 @@ public class AttendanceService {
         Map<Long, Map<DayOfWeek, WorkPolicyDay>> policyDays = getPolicyDays(policies);
         Map<LocalDate, Boolean> exceptions = scheduleExceptions
                 .findAllByExceptionDateBetweenOrderByExceptionDateAsc(firstRelevantDate, rangeEnd).stream()
-                .filter(com.example.sideworks.attendance.entity.WorkScheduleException::isActive)
-                .collect(Collectors.toMap(com.example.sideworks.attendance.entity.WorkScheduleException::getExceptionDate,
-                        com.example.sideworks.attendance.entity.WorkScheduleException::isWorking));
+                .filter(WorkScheduleException::isActive)
+                .collect(Collectors.toMap(WorkScheduleException::getExceptionDate,
+                        WorkScheduleException::isWorking));
 
         return firstRelevantDate.datesUntil(rangeEnd.plusDays(1))
                 .map(date -> getMonthlyAttendance(
@@ -271,7 +273,7 @@ public class AttendanceService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.WORK_POLICY_DAY_NOT_CONFIGURED));
     }
 
-    private User getActiveUser(String loginId) {
+    private User findActiveUser(String loginId) {
         User user = userRepository.findByLoginId(loginId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
 
@@ -310,7 +312,7 @@ public class AttendanceService {
 
     private boolean isWorking(WorkPolicy policy, LocalDate date) {
         return scheduleExceptions.findByExceptionDateAndActiveTrue(date)
-                .map(com.example.sideworks.attendance.entity.WorkScheduleException::isWorking)
+                .map(WorkScheduleException::isWorking)
                 .orElseGet(() -> getPolicyDay(policy, date).isWorking());
     }
 

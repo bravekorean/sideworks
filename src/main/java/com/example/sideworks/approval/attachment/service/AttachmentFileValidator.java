@@ -8,6 +8,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.zip.ZipEntry;
@@ -63,7 +64,7 @@ public class AttachmentFileValidator {
     private boolean startsWith(MultipartFile file, byte[] signature) throws IOException {
         try (InputStream input = new BufferedInputStream(file.getInputStream())) {
             byte[] actual = input.readNBytes(signature.length);
-            return java.util.Arrays.equals(actual, signature);
+            return Arrays.equals(actual, signature);
         }
     }
 

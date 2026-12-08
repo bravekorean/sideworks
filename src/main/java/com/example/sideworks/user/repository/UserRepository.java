@@ -1,6 +1,7 @@
 package com.example.sideworks.user.repository;
 
 import com.example.sideworks.user.entity.User;
+import com.example.sideworks.user.entity.UserRole;
 import com.example.sideworks.user.entity.UserStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -57,7 +58,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> lockAttendanceOwner(@Param("id") Long id);
 
     List<User> findAllByStatusAndUserRoleInOrderByUserNameAsc(UserStatus status,
-            Collection<com.example.sideworks.user.entity.UserRole> roles);
+            Collection<UserRole> roles);
 
     @EntityGraph(attributePaths = {"department", "position"})
     @Query("""

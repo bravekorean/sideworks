@@ -23,9 +23,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -39,7 +42,7 @@ public class ApprovalDelegationService {
 
     @Transactional
     public ApprovalDelegationResponse create(String loginId, ApprovalDelegationSaveRequest request) {
-        User actor = findActor(loginId);
+        User actor = findUserByLoginId(loginId);
         if (request == null || request.delegatorId() == null || request.delegateeId() == null
                 || request.startDate() == null || request.endDate() == null
                 || request.startDate().isAfter(request.endDate())
@@ -65,7 +68,7 @@ public class ApprovalDelegationService {
 
     @Transactional
     public void cancel(String loginId, Long delegationId) {
-        User actor = findActor(loginId);
+        User actor = findUserByLoginId(loginId);
         ApprovalDelegation delegation = delegations.findById(delegationId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.DELEGATION_NOT_FOUND));
         Long delegatorId = delegation.getDelegator().getUserId();
@@ -77,7 +80,7 @@ public class ApprovalDelegationService {
     }
 
     public List<ApprovalDelegationResponse> list(String loginId, Long delegatorId) {
-        User actor = findActor(loginId);
+        User actor = findUserByLoginId(loginId);
         Long targetId = delegatorId == null ? actor.getUserId() : delegatorId;
         requireManager(actor, targetId);
         return delegations.findByDelegator_UserIdOrderByStartDateDescApprovalDelegationIdDesc(targetId)
@@ -103,7 +106,7 @@ public class ApprovalDelegationService {
         if (approval.getDocumentType() != null
                 && approval.getDocumentType().getBehaviorType() == DocumentBehaviorType.ATTENDANCE_CORRECTION
                 && delegatee.getUserRole() != UserRole.HR_MANAGER
-                && delegatee.getUserRole() != UserRole.SUPER_ADMIN) return true;
+                && !delegatee.isSuperAdmin()) return true;
         if (Objects.equals(approval.getWriter().getUserId(), delegateeId)) return true;
         boolean isCc = ccs.findByApproval_ApprovalId(approval.getApprovalId()).stream()
                 .anyMatch(cc -> Objects.equals(cc.getCcUser().getUserId(), delegateeId));
@@ -119,8 +122,8 @@ public class ApprovalDelegationService {
      * 처리 후보: 원 결재자와 오늘 유효한 위임의 대결자. 잠금 없이 읽으며 대결 불가 조건은 거르지 않는다.
      * 잠금 전 사전 검사에서 결재선과 무관한 요청만 걸러내는 용도라 후보를 넓게 잡는다. 처리자 확정은 resolveProcessor가 한다.
      */
-    public java.util.Set<Long> candidateProcessorIds(java.util.Collection<Long> approverIds, LocalDate today) {
-        java.util.Set<Long> candidates = new java.util.HashSet<>(approverIds);
+    public Set<Long> candidateProcessorIds(Collection<Long> approverIds, LocalDate today) {
+        Set<Long> candidates = new HashSet<>(approverIds);
         if (!approverIds.isEmpty()) candidates.addAll(delegations.findActiveDelegateeIds(approverIds, today));
         return candidates;
     }
@@ -134,13 +137,13 @@ public class ApprovalDelegationService {
         return Optional.of(active.getFirst().getDelegatee());
     }
 
-    private User findActor(String loginId) {
+    private User findUserByLoginId(String loginId) {
         return users.findByLoginId(loginId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
     }
 
     private void requireManager(User actor, Long delegatorId) {
-        if (actor.getUserRole() != UserRole.SUPER_ADMIN && !Objects.equals(actor.getUserId(), delegatorId)) {
+        if (!actor.isSuperAdmin() && !Objects.equals(actor.getUserId(), delegatorId)) {
             throw new BusinessException(ErrorCode.DELEGATION_FORBIDDEN);
         }
     }

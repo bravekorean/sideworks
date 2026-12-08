@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,7 +45,7 @@ public class LeaveRequestPolicy {
 
         List<WorkPolicy> policies = workPolicies.findPoliciesOverlapping(WorkPolicyStatus.ACTIVE, start, end);
         if (policies.isEmpty()) throw new BusinessException(ErrorCode.WORK_POLICY_NOT_CONFIGURED);
-        Map<Long, Map<java.time.DayOfWeek, WorkPolicyDay>> daysByPolicy = policyDays
+        Map<Long, Map<DayOfWeek, WorkPolicyDay>> daysByPolicy = policyDays
                 .findAllByWorkPolicy_WorkPolicyIdIn(policies.stream().map(WorkPolicy::getWorkPolicyId).toList())
                 .stream().collect(Collectors.groupingBy(day -> day.getWorkPolicy().getWorkPolicyId(),
                         Collectors.toMap(WorkPolicyDay::getDayOfWeek, Function.identity())));

@@ -20,22 +20,23 @@ public class WorkScheduleExceptionService {
 
     public record Input(LocalDate date, String name, Boolean working, Boolean active, Long version) {}
     public record Entry(Long id, LocalDate date, String name, boolean working, boolean active, long version) {
-        static Entry from(WorkScheduleException e) {
-            return new Entry(e.getWorkScheduleExceptionId(), e.getExceptionDate(), e.getName(),
-                    e.isWorking(), e.isActive(), e.getVersion());
+        static Entry from(WorkScheduleException scheduleException) {
+            return new Entry(scheduleException.getWorkScheduleExceptionId(),
+                    scheduleException.getExceptionDate(), scheduleException.getName(),
+                    scheduleException.isWorking(), scheduleException.isActive(), scheduleException.getVersion());
         }
     }
 
-    public List<Entry> list(String login, int year) {
-        manager(login);
+    public List<Entry> list(String loginId, int year) {
+        findScheduleManager(loginId);
         if (year < 1900 || year > 2100) throw new BusinessException(ErrorCode.INVALID_REQUEST);
         return repository.findAllByExceptionDateBetweenOrderByExceptionDateAsc(
                 LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31)).stream().map(Entry::from).toList();
     }
 
     @Transactional
-    public Entry create(String login, Input input) {
-        User actor = manager(login);
+    public Entry create(String loginId, Input input) {
+        User actor = findScheduleManager(loginId);
         validate(input);
         WorkScheduleException entry = WorkScheduleException.create(input.date(), input.name().trim(), input.working());
         try { repository.saveAndFlush(entry); }
@@ -45,8 +46,8 @@ public class WorkScheduleExceptionService {
     }
 
     @Transactional
-    public Entry update(String login, Long id, Input input) {
-        User actor = manager(login);
+    public Entry update(String loginId, Long id, Input input) {
+        User actor = findScheduleManager(loginId);
         validate(input);
         WorkScheduleException entry = repository.findById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.SCHEDULE_EXCEPTION_NOT_FOUND));
@@ -61,10 +62,10 @@ public class WorkScheduleExceptionService {
         return Entry.from(entry);
     }
 
-    private User manager(String login) {
-        User user = users.findByLoginId(login).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+    private User findScheduleManager(String loginId) {
+        User user = users.findByLoginId(loginId).orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         if (user.getStatus() != UserStatus.ACTIVE || (user.getUserRole() != UserRole.HR_MANAGER
-                && user.getUserRole() != UserRole.SUPER_ADMIN))
+                && !user.isSuperAdmin()))
             throw new BusinessException(ErrorCode.ATTENDANCE_CHANGE_FORBIDDEN);
         return user;
     }

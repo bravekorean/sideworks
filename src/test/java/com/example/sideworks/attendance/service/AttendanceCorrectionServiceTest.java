@@ -170,6 +170,7 @@ class AttendanceCorrectionServiceTest {
         User u = mock(User.class);
         lenient().when(u.getUserId()).thenReturn(id);
         lenient().when(u.getUserRole()).thenReturn(role);
+        lenient().when(u.isSuperAdmin()).thenReturn(role == UserRole.SUPER_ADMIN);
         lenient().when(u.getStatus()).thenReturn(UserStatus.ACTIVE);
         return u;
     }

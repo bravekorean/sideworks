@@ -130,7 +130,7 @@ public class LeaveRequestService {
     }
 
     private void requireNoOverlap(Long userId, List<LeaveRequestPolicy.Day> requested, Long selfRequestId) {
-        Map<java.time.LocalDate, LeaveRequestPolicy.Day> byDate = requested.stream()
+        Map<LocalDate, LeaveRequestPolicy.Day> byDate = requested.stream()
                 .collect(Collectors.toMap(LeaveRequestPolicy.Day::date, Function.identity()));
         var existing = days.findConflictingCandidates(userId, requested.getFirst().date(),
                 requested.getLast().date(), List.of(ApprovalStatus.IN_PROGRESS, ApprovalStatus.APPROVED));

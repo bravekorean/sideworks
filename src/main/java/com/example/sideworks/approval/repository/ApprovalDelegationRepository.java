@@ -11,6 +11,7 @@ import jakarta.persistence.LockModeType;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 public interface ApprovalDelegationRepository extends JpaRepository<ApprovalDelegation, Long> {
@@ -36,7 +37,7 @@ public interface ApprovalDelegationRepository extends JpaRepository<ApprovalDele
     // 처리 전 사전 검사 전용 비잠금 조회: 오늘 유효한 위임의 대결자 ID만 읽는다. 최종 판단은 잠금 뒤 findActiveForUpdate가 한다.
     @Query("select d.delegatee.userId from ApprovalDelegation d where d.delegator.userId in :delegatorIds "
             + "and d.canceledAt is null and d.startDate <= :today and d.endDate >= :today")
-    List<Long> findActiveDelegateeIds(@Param("delegatorIds") java.util.Collection<Long> delegatorIds,
+    List<Long> findActiveDelegateeIds(@Param("delegatorIds") Collection<Long> delegatorIds,
                                       @Param("today") LocalDate today);
 
     @EntityGraph(attributePaths = {"delegator", "delegatee", "creator"})

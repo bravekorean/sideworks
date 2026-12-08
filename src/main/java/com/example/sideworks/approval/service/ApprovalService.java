@@ -19,7 +19,6 @@ import com.example.sideworks.approval.validator.ApprovalSubmissionValidator;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
 import com.example.sideworks.user.entity.User;
-import com.example.sideworks.user.entity.UserRole;
 import com.example.sideworks.user.entity.UserStatus;
 import com.example.sideworks.user.repository.UserRepository;
 import com.example.sideworks.notification.service.ApprovalNotificationWorkflow;
@@ -301,7 +300,7 @@ public class ApprovalService {
     }
 
     private static void requireSuperAdmin(User actor) {
-        if (actor.getUserRole() != UserRole.SUPER_ADMIN) {
+        if (!actor.isSuperAdmin()) {
             throw new BusinessException(ErrorCode.APPROVAL_TERMINATE_FORBIDDEN);
         }
     }

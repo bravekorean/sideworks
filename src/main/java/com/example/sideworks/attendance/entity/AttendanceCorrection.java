@@ -31,19 +31,19 @@ public class AttendanceCorrection extends BaseCreatedEntity {
 
     public static AttendanceCorrection create(User user, Approval approval, LocalDate date,
             Attendance original, LocalDateTime checkIn, LocalDateTime checkOut, String reason) {
-        AttendanceCorrection c = new AttendanceCorrection();
-        c.user = user;
-        c.approval = approval;
-        c.attendanceDate = date;
-        c.pendingDate = date;
-        c.originalAttendanceId = original == null ? null : original.getAttendanceId();
-        c.originalVersion = original == null ? null : original.getVersion();
-        c.originalCheckInAt = original == null ? null : original.getCheckInAt();
-        c.originalCheckOutAt = original == null ? null : original.getCheckOutAt();
-        c.requestedCheckInAt = checkIn;
-        c.requestedCheckOutAt = checkOut;
-        c.reason = reason;
-        return c;
+        AttendanceCorrection correction = new AttendanceCorrection();
+        correction.user = user;
+        correction.approval = approval;
+        correction.attendanceDate = date;
+        correction.pendingDate = date;
+        correction.originalAttendanceId = original == null ? null : original.getAttendanceId();
+        correction.originalVersion = original == null ? null : original.getVersion();
+        correction.originalCheckInAt = original == null ? null : original.getCheckInAt();
+        correction.originalCheckOutAt = original == null ? null : original.getCheckOutAt();
+        correction.requestedCheckInAt = checkIn;
+        correction.requestedCheckOutAt = checkOut;
+        correction.reason = reason;
+        return correction;
     }
 
     public boolean matches(Attendance current) {

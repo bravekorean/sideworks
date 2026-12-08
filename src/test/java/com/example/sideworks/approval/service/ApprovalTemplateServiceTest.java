@@ -10,7 +10,6 @@ import com.example.sideworks.common.exception.ErrorCode;
 import com.example.sideworks.department.repository.DepartmentRepository;
 import com.example.sideworks.department.entity.Department;
 import com.example.sideworks.user.entity.User;
-import com.example.sideworks.user.entity.UserRole;
 import com.example.sideworks.user.entity.UserStatus;
 import com.example.sideworks.user.repository.UserRepository;
 import jakarta.persistence.EntityManager;
@@ -47,7 +46,7 @@ class ApprovalTemplateServiceTest {
     @Test
     void 일반_사용자는_공용_템플릿을_생성할_수_없다() {
         User actor = mock(User.class);
-        when(actor.getUserRole()).thenReturn(UserRole.USER);
+        when(actor.isSuperAdmin()).thenReturn(false);
         when(users.findByLoginId("member")).thenReturn(Optional.of(actor));
         var request = new ApprovalTemplateSaveRequest("공용", null, ApprovalTemplateScope.COMMON,
                 null, ApprovalTemplateStatus.ACTIVE, null, List.of(2L), List.of());
@@ -61,7 +60,7 @@ class ApprovalTemplateServiceTest {
     @Test
     void 같은_결재자를_여러_단계에_넣을_수_없다() {
         User actor = mock(User.class);
-        when(actor.getUserRole()).thenReturn(UserRole.SUPER_ADMIN);
+        when(actor.isSuperAdmin()).thenReturn(true);
         when(users.findByLoginId("admin")).thenReturn(Optional.of(actor));
         var request = new ApprovalTemplateSaveRequest("중복", null, ApprovalTemplateScope.COMMON,
                 null, ApprovalTemplateStatus.ACTIVE, null, List.of(2L, 2L), List.of());
@@ -188,7 +187,7 @@ class ApprovalTemplateServiceTest {
         User reference = mock(User.class);
         Department department = mock(Department.class);
         when(users.findByLoginId("admin")).thenReturn(Optional.of(actor));
-        when(actor.getUserRole()).thenReturn(UserRole.SUPER_ADMIN);
+        when(actor.isSuperAdmin()).thenReturn(true);
         when(departments.findByDepartmentIdAndStatus(4L, com.example.sideworks.department.entity.DepartmentStatus.ACTIVE))
                 .thenReturn(Optional.of(department));
         when(department.getDepartmentId()).thenReturn(4L);

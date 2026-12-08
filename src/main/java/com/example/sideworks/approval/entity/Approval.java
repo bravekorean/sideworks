@@ -8,6 +8,8 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
+import java.util.Optional;
 
 @Entity
 @Table(name = "approvaltbl")
@@ -74,7 +76,7 @@ public class Approval extends BaseTimeEntity {
     }
 
     private void assignDocumentType(ApprovalDocumentType documentType) {
-        this.documentType = java.util.Objects.requireNonNull(documentType);
+        this.documentType = Objects.requireNonNull(documentType);
         this.legacyDocumentType = documentType.getBehaviorType() == DocumentBehaviorType.GENERAL
                 ? "GENERAL_PROPOSAL" : documentType.getBehaviorType().name();
     }
@@ -99,13 +101,13 @@ public class Approval extends BaseTimeEntity {
      * 문서 행의 업무 분류({@code document_type})를 세부 종류의 동작 유형으로 읽는다. 일반 문서와 알 수 없는 값은 비어 있다.
      * {@link #changesLeaveBalance()}와 같은 이유로 문서 종류 FK를 따라가지 않는다.
      */
-    public java.util.Optional<DocumentBehaviorType> rowBehaviorType() {
+    public Optional<DocumentBehaviorType> rowBehaviorType() {
         for (DocumentBehaviorType type : DocumentBehaviorType.values()) {
             if (type != DocumentBehaviorType.GENERAL && type.name().equals(legacyDocumentType)) {
-                return java.util.Optional.of(type);
+                return Optional.of(type);
             }
         }
-        return java.util.Optional.empty();
+        return Optional.empty();
     }
 
     public boolean isInProgress() {

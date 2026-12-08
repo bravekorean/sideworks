@@ -211,6 +211,7 @@ class ApprovalDelegationServiceTest {
         User user = mock(User.class);
         lenient().when(user.getUserId()).thenReturn(id);
         lenient().when(user.getUserRole()).thenReturn(role);
+        lenient().when(user.isSuperAdmin()).thenReturn(role == UserRole.SUPER_ADMIN);
         lenient().when(user.getStatus()).thenReturn(status);
         return user;
     }

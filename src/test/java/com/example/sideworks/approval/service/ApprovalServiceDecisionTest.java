@@ -21,7 +21,6 @@ import com.example.sideworks.approval.validator.ApprovalSubmissionValidator;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
 import com.example.sideworks.user.entity.User;
-import com.example.sideworks.user.entity.UserRole;
 import com.example.sideworks.user.entity.UserStatus;
 import com.example.sideworks.user.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -452,7 +451,7 @@ class ApprovalServiceDecisionTest {
     @Test
     void 비활성_결재자가_대기중이면_관리자가_사유와_함께_강제_종료한다() {
         User admin = mock(User.class);
-        when(admin.getUserRole()).thenReturn(UserRole.SUPER_ADMIN);
+        when(admin.isSuperAdmin()).thenReturn(true);
         User approver = mock(User.class);
         when(approver.getStatus()).thenReturn(UserStatus.INACTIVE);
         Approval approval = inProgressApproval();
@@ -471,7 +470,7 @@ class ApprovalServiceDecisionTest {
     @Test
     void 활성_결재자가_대기중이면_관리자도_강제_종료할_수_없다() {
         User admin = mock(User.class);
-        when(admin.getUserRole()).thenReturn(UserRole.SUPER_ADMIN);
+        when(admin.isSuperAdmin()).thenReturn(true);
         User approver = mock(User.class);
         when(approver.getStatus()).thenReturn(UserStatus.ACTIVE);
         Approval approval = inProgressApproval();
@@ -488,7 +487,7 @@ class ApprovalServiceDecisionTest {
     @Test
     void 일반_사용자는_강제_종료할_수_없다() {
         User user = mock(User.class);
-        when(user.getUserRole()).thenReturn(UserRole.USER);
+        when(user.isSuperAdmin()).thenReturn(false);
         when(userRepository.findByLoginId(LOGIN_ID)).thenReturn(Optional.of(user));
 
         assertThatThrownBy(() -> approvalService.terminateApproval(APPROVAL_ID, LOGIN_ID,
@@ -501,7 +500,7 @@ class ApprovalServiceDecisionTest {
     @Test
     void 강제_종료_사유가_없으면_문서를_변경하지_않는다() {
         User admin = mock(User.class);
-        when(admin.getUserRole()).thenReturn(UserRole.SUPER_ADMIN);
+        when(admin.isSuperAdmin()).thenReturn(true);
         when(userRepository.findByLoginId(LOGIN_ID)).thenReturn(Optional.of(admin));
 
         assertThatThrownBy(() -> approvalService.terminateApproval(APPROVAL_ID, LOGIN_ID,
@@ -547,7 +546,7 @@ class ApprovalServiceDecisionTest {
     @Test
     void 강제_종료는_권한을_확인한_뒤_문서를_잠근다() {
         User admin = mock(User.class);
-        when(admin.getUserRole()).thenReturn(UserRole.SUPER_ADMIN);
+        when(admin.isSuperAdmin()).thenReturn(true);
         when(userRepository.findByLoginId(LOGIN_ID)).thenReturn(Optional.of(admin));
 
         assertThatThrownBy(() -> approvalService.terminateApproval(APPROVAL_ID, LOGIN_ID,
