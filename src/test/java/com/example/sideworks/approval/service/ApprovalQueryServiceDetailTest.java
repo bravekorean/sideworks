@@ -1,15 +1,10 @@
 package com.example.sideworks.approval.service;
 
 import com.example.sideworks.approval.attachment.repository.ApprovalAttachmentRepository;
-import com.example.sideworks.approval.attachment.storage.FileStorage;
 import com.example.sideworks.approval.dto.ApprovalDetailHeaderResponse;
 import com.example.sideworks.approval.dto.ApprovalDetailResponse;
 import com.example.sideworks.approval.entity.ApprovalStatus;
-import com.example.sideworks.approval.repository.ApprovalCcRepository;
-import com.example.sideworks.approval.repository.ApprovalHistoryRepository;
-import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
-import com.example.sideworks.approval.validator.ApprovalSubmissionValidator;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
 import com.example.sideworks.user.entity.User;
@@ -33,7 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-class ApprovalServiceDetailTest {
+class ApprovalQueryServiceDetailTest {
 
     private static final Long APPROVAL_ID = 10L;
     private static final Long VIEWER_ID = 2L;
@@ -44,40 +39,17 @@ class ApprovalServiceDetailTest {
     @Mock
     private UserRepository userRepository;
     @Mock
-    private ApprovalLineRepository approvalLineRepository;
-    @Mock
-    private ApprovalCcRepository approvalCcRepository;
-    @Mock
-    private ApprovalHistoryRepository approvalHistoryRepository;
-    @Mock
     private ApprovalAttachmentRepository attachmentRepository;
-    @Mock
-    private FileStorage fileStorage;
-    @Mock
-    private ApprovalSubmissionValidator submissionValidator;
-    @Mock
-    private ApprovalSubmissionService submissionService;
 
-    private ApprovalService approvalService;
+    private ApprovalQueryService queryService;
 
     @BeforeEach
     void setUp() {
-        approvalService = new ApprovalService(
+        queryService = new ApprovalQueryService(
                 approvalRepository,
                 userRepository,
-                approvalLineRepository,
-                approvalHistoryRepository,
                 attachmentRepository,
-                fileStorage,
-                submissionValidator,
-                submissionService,
-                new com.example.sideworks.approval.handler.ApprovalDocumentHandlers(java.util.List.of()),
-                org.mockito.Mockito.mock(ApprovalDocumentTypeService.class),
-                org.mockito.Mockito.mock(com.example.sideworks.notification.service.ApprovalNotificationWorkflow.class),
-                org.mockito.Mockito.mock(ApprovalTemplateService.class),
-                org.mockito.Mockito.mock(ApprovalDelegationService.class),
-                java.time.Clock.fixed(java.time.Instant.parse("2026-11-28T01:00:00Z"), java.time.ZoneId.of("Asia/Seoul")),
-                org.springframework.transaction.support.TransactionOperations.withoutTransaction()
+                java.time.Clock.fixed(java.time.Instant.parse("2026-11-28T01:00:00Z"), java.time.ZoneId.of("Asia/Seoul"))
         );
     }
 
@@ -94,7 +66,7 @@ class ApprovalServiceDetailTest {
         when(approvalRepository.findDetailCcsByApprovalId(APPROVAL_ID)).thenReturn(List.of());
         when(approvalRepository.findDetailHistoriesByApprovalId(APPROVAL_ID)).thenReturn(List.of());
 
-        ApprovalDetailResponse response = approvalService.getApprovalDetail(APPROVAL_ID, LOGIN_ID);
+        ApprovalDetailResponse response = queryService.getApprovalDetail(APPROVAL_ID, LOGIN_ID);
 
         assertThat(response.getApprovalId()).isEqualTo(APPROVAL_ID);
         assertThat(response.getContent()).isEqualTo("본문");
@@ -115,7 +87,7 @@ class ApprovalServiceDetailTest {
         when(approvalRepository.findDetailCcsByApprovalId(APPROVAL_ID)).thenReturn(List.of());
         when(approvalRepository.findDetailHistoriesByApprovalId(APPROVAL_ID)).thenReturn(List.of());
 
-        ApprovalDetailResponse response = approvalService.getApprovalDetail(APPROVAL_ID, LOGIN_ID);
+        ApprovalDetailResponse response = queryService.getApprovalDetail(APPROVAL_ID, LOGIN_ID);
 
         assertThat(response.getApprovalId()).isEqualTo(APPROVAL_ID);
         verify(approvalRepository, never()).findAccessibleDetailHeader(APPROVAL_ID, VIEWER_ID, java.time.LocalDate.of(2026, 11, 28));
@@ -139,7 +111,7 @@ class ApprovalServiceDetailTest {
         when(approvalRepository.findAccessibleDetailHeader(APPROVAL_ID, VIEWER_ID, java.time.LocalDate.of(2026, 11, 28)))
                 .thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> approvalService.getApprovalDetail(APPROVAL_ID, LOGIN_ID))
+        assertThatThrownBy(() -> queryService.getApprovalDetail(APPROVAL_ID, LOGIN_ID))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.APPROVAL_NOT_FOUND);

@@ -7,6 +7,7 @@ import com.example.sideworks.approval.dto.ApprovalDashboardResponse;
 import com.example.sideworks.approval.dto.ApprovalListResponse;
 import com.example.sideworks.approval.entity.ApprovalActionType;
 import com.example.sideworks.approval.entity.ApprovalStatus;
+import com.example.sideworks.approval.service.ApprovalQueryService;
 import com.example.sideworks.approval.service.ApprovalService;
 import com.example.sideworks.auth.jwt.JwtTokenProvider;
 import com.example.sideworks.common.exception.BusinessException;
@@ -49,6 +50,9 @@ class ApprovalControllerTest {
     private ApprovalService approvalService;
 
     @MockitoBean
+    private ApprovalQueryService approvalQueryService;
+
+    @MockitoBean
     private JwtTokenProvider jwtTokenProvider;
 
     @Test
@@ -57,7 +61,7 @@ class ApprovalControllerTest {
                 ApprovalStatus.IN_PROGRESS, 1, null, null, null);
         var activity = new ApprovalActivityResponse(31L, 10L, "구매 요청", 2L, "결재자",
                 1, ApprovalActionType.APPROVED, LocalDateTime.of(2026, 11, 25, 9, 0));
-        when(approvalService.getDashboard("viewer")).thenReturn(new ApprovalDashboardResponse(
+        when(approvalQueryService.getDashboard("viewer")).thenReturn(new ApprovalDashboardResponse(
                 new ApprovalDashboardResponse.Summary(7, 3, 4, 5), List.of(pending), List.of(activity)));
 
         mockMvc.perform(get("/api/approvals/dashboard")
@@ -72,19 +76,19 @@ class ApprovalControllerTest {
                 .andExpect(jsonPath("$.recentActivities[0].approvalHistoryId").value(31))
                 .andExpect(jsonPath("$.recentActivities[0].createdAt").value("2026-11-25T09:00:00"))
                 .andExpect(jsonPath("$.content").doesNotExist());
-        verify(approvalService).getDashboard("viewer");
+        verify(approvalQueryService).getDashboard("viewer");
     }
 
     @Test
     void 관리_목록의_비활성_필터와_페이지_조건을_서비스에_전달한다() throws Exception {
         var pageable = PageRequest.of(0, 20);
-        when(approvalService.getManagedApprovals("admin", null, null, true, pageable))
+        when(approvalQueryService.getManagedApprovals("admin", null, null, true, pageable))
                 .thenReturn(new PageImpl<>(List.of(), pageable, 0));
         mockMvc.perform(get("/api/approvals/manage").param("blockedOnly", "true")
                         .principal(new UsernamePasswordAuthenticationToken("admin", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("totalElements").value(0));
-        verify(approvalService).getManagedApprovals("admin", null, null, true, pageable);
+        verify(approvalQueryService).getManagedApprovals("admin", null, null, true, pageable);
     }
 
     @ParameterizedTest
@@ -102,7 +106,7 @@ class ApprovalControllerTest {
 
     @Test
     void 관리_목록_권한_거부는_403으로_반환한다() throws Exception {
-        when(approvalService.getManagedApprovals("user", null, null, false, PageRequest.of(0, 20)))
+        when(approvalQueryService.getManagedApprovals("user", null, null, false, PageRequest.of(0, 20)))
                 .thenThrow(new BusinessException(ErrorCode.APPROVAL_MANAGEMENT_FORBIDDEN));
         mockMvc.perform(get("/api/approvals/manage")
                         .principal(new UsernamePasswordAuthenticationToken("user", null)))
@@ -135,7 +139,7 @@ class ApprovalControllerTest {
                 false
         );
 
-        when(approvalService.getApprovalDetail(approvalId, "viewer"))
+        when(approvalQueryService.getApprovalDetail(approvalId, "viewer"))
                 .thenReturn(response);
 
         mockMvc.perform(get("/api/approvals/{approvalId}", approvalId)
@@ -156,7 +160,7 @@ class ApprovalControllerTest {
     void 존재하지_않거나_권한이_없는_문서는_404를_반환한다() throws Exception {
         Long approvalId = 999L;
 
-        when(approvalService.getApprovalDetail(approvalId, "viewer"))
+        when(approvalQueryService.getApprovalDetail(approvalId, "viewer"))
                 .thenThrow(new BusinessException(ErrorCode.APPROVAL_NOT_FOUND));
 
         mockMvc.perform(get("/api/approvals/{approvalId}", approvalId)
@@ -225,7 +229,7 @@ class ApprovalControllerTest {
         );
         PageRequest pageable = PageRequest.of(0, 5);
 
-        when(approvalService.getRecentActivities("viewer", pageable))
+        when(approvalQueryService.getRecentActivities("viewer", pageable))
                 .thenReturn(new PageImpl<>(List.of(activity), pageable, 1));
 
         mockMvc.perform(get("/api/approvals/activities")
@@ -255,7 +259,7 @@ class ApprovalControllerTest {
                 null
         );
 
-        when(approvalService.searchApprovals("viewer", "비품", pageable))
+        when(approvalQueryService.searchApprovals("viewer", "비품", pageable))
                 .thenReturn(new PageImpl<>(List.of(result), pageable, 1));
 
         mockMvc.perform(get("/api/approvals/search")
@@ -268,7 +272,7 @@ class ApprovalControllerTest {
                 .andExpect(jsonPath("$.content[0].title").value("비품 구매 요청"))
                 .andExpect(jsonPath("$.totalElements").value(1));
 
-        verify(approvalService).searchApprovals("viewer", "비품", pageable);
+        verify(approvalQueryService).searchApprovals("viewer", "비품", pageable);
     }
 
     private UsernamePasswordAuthenticationToken authentication() {

@@ -19,6 +19,7 @@ import com.example.sideworks.approval.repository.ApprovalDocumentTypeRepository;
 import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.approval.service.ApprovalDelegationService;
+import com.example.sideworks.approval.service.ApprovalQueryService;
 import com.example.sideworks.approval.service.ApprovalService;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
@@ -122,6 +123,7 @@ class ApprovalDelegationIntegrationTest {
     @Autowired ApprovalLineRepository lines;
     @Autowired ApprovalCcRepository ccs;
     @Autowired ApprovalService approvalService;
+    @Autowired ApprovalQueryService approvalQueryService;
     @Autowired ApprovalDelegationService delegationService;
 
     private String prefix;
@@ -220,7 +222,7 @@ class ApprovalDelegationIntegrationTest {
         assertThat(inbox(delegatee)).isEmpty();
         assertThat(inbox(original)).containsExactly(approvalId);
         assertThat(dashboardPending(original)).isEqualTo(1);
-        assertNotFound(() -> approvalService.getApprovalDetail(approvalId, delegatee.getLoginId()));
+        assertNotFound(() -> approvalQueryService.getApprovalDetail(approvalId, delegatee.getLoginId()));
         assertForbidden(() -> approve(approvalId, delegatee));
 
         approve(approvalId, original);
@@ -531,7 +533,7 @@ class ApprovalDelegationIntegrationTest {
     }
 
     private List<ApprovalListResponse> pendingItems(User user) {
-        return approvalService.getPendingApprovals(user.getLoginId(), null, PageRequest.of(0, 50)).getContent();
+        return approvalQueryService.getPendingApprovals(user.getLoginId(), null, PageRequest.of(0, 50)).getContent();
     }
 
     private List<Long> inbox(User user) {
@@ -539,16 +541,16 @@ class ApprovalDelegationIntegrationTest {
     }
 
     private List<Long> processed(User user) {
-        return approvalService.getProcessedApprovals(user.getLoginId(), null, null, PageRequest.of(0, 50))
+        return approvalQueryService.getProcessedApprovals(user.getLoginId(), null, null, PageRequest.of(0, 50))
                 .getContent().stream().map(ApprovalListResponse::getApprovalId).toList();
     }
 
     private long dashboardPending(User user) {
-        return approvalService.getDashboard(user.getLoginId()).summary().pending();
+        return approvalQueryService.getDashboard(user.getLoginId()).summary().pending();
     }
 
     private ApprovalDetailResponse detail(User user, Long approvalId) {
-        return approvalService.getApprovalDetail(approvalId, user.getLoginId());
+        return approvalQueryService.getApprovalDetail(approvalId, user.getLoginId());
     }
 
     private boolean detailIfVisible(User user, Long approvalId) {

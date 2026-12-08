@@ -6,6 +6,7 @@ import com.example.sideworks.approval.service.ApprovalSubmissionService;
 import com.example.sideworks.approval.repository.ApprovalRepository;
 import com.example.sideworks.approval.service.ApprovalDelegationService;
 import com.example.sideworks.approval.service.ApprovalDocumentTypeService;
+import com.example.sideworks.approval.service.ApprovalQueryService;
 import com.example.sideworks.approval.service.ApprovalService;
 import com.example.sideworks.approval.service.ApprovalTemplateService;
 import com.example.sideworks.approval.validator.ApprovalSubmissionValidator;
@@ -75,7 +76,7 @@ class DashboardApiIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration(exclude = UserDetailsServiceAutoConfiguration.class)
     @Import({DashboardBaselineIntegrationTest.Config.class, ApprovalController.class,
-            ApprovalService.class, ClockConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class, GlobalExceptionHandler.class})
+            ApprovalService.class, ApprovalQueryService.class, ClockConfig.class, SecurityConfig.class, JwtAuthenticationFilter.class, GlobalExceptionHandler.class})
     static class Config {
     }
 

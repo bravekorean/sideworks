@@ -1,14 +1,9 @@
 package com.example.sideworks.approval.service;
 
 import com.example.sideworks.approval.attachment.repository.ApprovalAttachmentRepository;
-import com.example.sideworks.approval.attachment.storage.FileStorage;
 import com.example.sideworks.approval.dto.ApprovalActivityResponse;
 import com.example.sideworks.approval.dto.ApprovalListResponse;
-import com.example.sideworks.approval.repository.ApprovalCcRepository;
-import com.example.sideworks.approval.repository.ApprovalHistoryRepository;
-import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
-import com.example.sideworks.approval.validator.ApprovalSubmissionValidator;
 import com.example.sideworks.user.entity.User;
 import com.example.sideworks.user.entity.UserRole;
 import com.example.sideworks.user.repository.UserRepository;
@@ -33,47 +28,24 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 @ExtendWith(MockitoExtension.class)
-class ApprovalServiceActivityTest {
+class ApprovalQueryServiceActivityTest {
 
     @Mock
     private ApprovalRepository approvalRepository;
     @Mock
     private UserRepository userRepository;
     @Mock
-    private ApprovalLineRepository approvalLineRepository;
-    @Mock
-    private ApprovalCcRepository approvalCcRepository;
-    @Mock
-    private ApprovalHistoryRepository approvalHistoryRepository;
-    @Mock
     private ApprovalAttachmentRepository attachmentRepository;
-    @Mock
-    private FileStorage fileStorage;
-    @Mock
-    private ApprovalSubmissionValidator submissionValidator;
-    @Mock
-    private ApprovalSubmissionService submissionService;
 
-    private ApprovalService approvalService;
+    private ApprovalQueryService queryService;
 
     @BeforeEach
     void setUp() {
-        approvalService = new ApprovalService(
+        queryService = new ApprovalQueryService(
                 approvalRepository,
                 userRepository,
-                approvalLineRepository,
-                approvalHistoryRepository,
                 attachmentRepository,
-                fileStorage,
-                submissionValidator,
-                submissionService,
-                new com.example.sideworks.approval.handler.ApprovalDocumentHandlers(java.util.List.of()),
-                org.mockito.Mockito.mock(ApprovalDocumentTypeService.class),
-                org.mockito.Mockito.mock(com.example.sideworks.notification.service.ApprovalNotificationWorkflow.class),
-                org.mockito.Mockito.mock(ApprovalTemplateService.class),
-                org.mockito.Mockito.mock(ApprovalDelegationService.class),
-                java.time.Clock.fixed(java.time.Instant.parse("2026-11-28T01:00:00Z"), java.time.ZoneId.of("Asia/Seoul")),
-                org.springframework.transaction.support.TransactionOperations.withoutTransaction()
+                java.time.Clock.fixed(java.time.Instant.parse("2026-11-28T01:00:00Z"), java.time.ZoneId.of("Asia/Seoul"))
         );
     }
 
@@ -90,7 +62,7 @@ class ApprovalServiceActivityTest {
         when(approvalRepository.findRecentActivitiesByUserId(userId, pageable))
                 .thenReturn(expected);
 
-        Page<ApprovalActivityResponse> result = approvalService.getRecentActivities(loginId, pageable);
+        Page<ApprovalActivityResponse> result = queryService.getRecentActivities(loginId, pageable);
 
         assertThat(result).isSameAs(expected);
         verify(approvalRepository).findRecentActivitiesByUserId(userId, pageable);
@@ -113,7 +85,7 @@ class ApprovalServiceActivityTest {
         when(approvalRepository.countCcByUserId(2L)).thenReturn(5L);
         when(approvalRepository.findLatestActivitiesByUserId(2L, 5)).thenReturn(List.of(activity));
 
-        var result = approvalService.getDashboard("viewer");
+        var result = queryService.getDashboard("viewer");
 
         assertThat(result.summary().pending()).isEqualTo(7);
         assertThat(result.summary().inProgress()).isEqualTo(3);
@@ -139,7 +111,7 @@ class ApprovalServiceActivityTest {
                 .thenReturn(Page.empty(PageRequest.of(0, 4)));
         when(approvalRepository.findLatestActivitiesByUserId(2L, 5)).thenReturn(List.of());
 
-        var result = approvalService.getDashboard("viewer");
+        var result = queryService.getDashboard("viewer");
 
         assertThat(result.summary()).isEqualTo(
                 new com.example.sideworks.approval.dto.ApprovalDashboardResponse.Summary(0, 0, 0, 0));
@@ -151,7 +123,7 @@ class ApprovalServiceActivityTest {
     void 대시보드_사용자가_존재하지_않으면_문서를_조회하지_않는다() {
         when(userRepository.findByLoginId("missing")).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> approvalService.getDashboard("missing"))
+        assertThatThrownBy(() -> queryService.getDashboard("missing"))
                 .isInstanceOfSatisfying(com.example.sideworks.common.exception.BusinessException.class,
                         failure -> assertThat(failure.getErrorCode()).isEqualTo(
                                 com.example.sideworks.common.exception.ErrorCode.USER_NOT_FOUND));
@@ -167,7 +139,7 @@ class ApprovalServiceActivityTest {
         when(admin.getUserRole()).thenReturn(UserRole.SUPER_ADMIN);
         when(approvalRepository.findForManagement("문서", null, true, java.time.LocalDate.of(2026, 11, 28), pageable)).thenReturn(expected);
 
-        assertThat(approvalService.getManagedApprovals("admin", "문서", null, true, pageable)).isSameAs(expected);
+        assertThat(queryService.getManagedApprovals("admin", "문서", null, true, pageable)).isSameAs(expected);
         verify(approvalRepository).findForManagement("문서", null, true, java.time.LocalDate.of(2026, 11, 28), pageable);
     }
 
@@ -177,7 +149,7 @@ class ApprovalServiceActivityTest {
         when(userRepository.findByLoginId("user")).thenReturn(Optional.of(user));
         for (UserRole role : List.of(UserRole.USER, UserRole.HR_MANAGER)) {
             when(user.getUserRole()).thenReturn(role);
-            assertThatThrownBy(() -> approvalService.getManagedApprovals("user", null, null, false, PageRequest.of(0, 20)))
+            assertThatThrownBy(() -> queryService.getManagedApprovals("user", null, null, false, PageRequest.of(0, 20)))
                     .isInstanceOfSatisfying(com.example.sideworks.common.exception.BusinessException.class,
                             failure -> assertThat(failure.getErrorCode()).isEqualTo(
                                     com.example.sideworks.common.exception.ErrorCode.APPROVAL_MANAGEMENT_FORBIDDEN));
@@ -199,7 +171,7 @@ class ApprovalServiceActivityTest {
         when(approvalRepository.searchApprovals(userId, false, "홍길동", pageable))
                 .thenReturn(expected);
 
-        Page<ApprovalListResponse> result = approvalService.searchApprovals(
+        Page<ApprovalListResponse> result = queryService.searchApprovals(
                 loginId,
                 "  홍길동  ",
                 pageable
@@ -211,7 +183,7 @@ class ApprovalServiceActivityTest {
 
     @Test
     void 검색어가_공백이면_통합_검색을_거부한다() {
-        assertThatThrownBy(() -> approvalService.searchApprovals(
+        assertThatThrownBy(() -> queryService.searchApprovals(
                 "viewer",
                 "   ",
                 PageRequest.of(0, 20)

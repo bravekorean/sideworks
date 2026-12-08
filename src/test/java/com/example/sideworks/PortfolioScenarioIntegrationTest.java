@@ -11,6 +11,7 @@ import com.example.sideworks.approval.entity.ApprovalStatus;
 import com.example.sideworks.approval.repository.ApprovalDocumentTypeRepository;
 import com.example.sideworks.approval.repository.ApprovalLineRepository;
 import com.example.sideworks.approval.repository.ApprovalRepository;
+import com.example.sideworks.approval.service.ApprovalQueryService;
 import com.example.sideworks.approval.service.ApprovalService;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
@@ -79,6 +80,7 @@ class PortfolioScenarioIntegrationTest {
     @Autowired ApprovalRepository approvals;
     @Autowired ApprovalLineRepository lines;
     @Autowired ApprovalService approvalService;
+    @Autowired ApprovalQueryService approvalQueryService;
     @Autowired AnnualLeaveBalanceRepository balances;
     @Autowired LeaveRequestRepository leaveRequests;
     @Autowired LeaveRequestService leaveRequestService;
@@ -172,7 +174,7 @@ class PortfolioScenarioIntegrationTest {
         transactions.executeWithoutResult(ignored ->
                 users.findByLoginId("recovery-approver").orElseThrow().changeStatus(UserStatus.INACTIVE));
 
-        var blocked = approvalService.getManagedApprovals(
+        var blocked = approvalQueryService.getManagedApprovals(
                 "recovery-admin", null, ApprovalStatus.IN_PROGRESS, true, PageRequest.of(0, 10));
         assertThat(blocked.getContent()).extracting(ApprovalListResponse::getApprovalId)
                 .contains(approvalId);
@@ -193,7 +195,7 @@ class PortfolioScenarioIntegrationTest {
                 String.class, approvalId)).isEqualTo("담당자 비활성화");
         assertThat(count("select count(*) from notificationtbl where approval_id = ? and event_key = 'TERMINATED'",
                 approvalId)).isEqualTo(2);
-        assertThat(approvalService.getManagedApprovals(
+        assertThat(approvalQueryService.getManagedApprovals(
                 "recovery-admin", null, null, true, PageRequest.of(0, 10)).getContent())
                 .extracting(ApprovalListResponse::getApprovalId).doesNotContain(approvalId);
     }
