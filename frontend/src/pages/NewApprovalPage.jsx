@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   createDraft,
@@ -19,18 +19,13 @@ import {
   submitLeaveRequestDocument,
 } from '../api/annualLeaveApi'
 import { getAvailableTemplatePages, resolveTemplate } from '../api/approvalTemplateApi'
-import { mergeLoadedPages } from '../api/pagination'
+import { createPagedListLoader } from '../api/pagedListLoader'
 
-// 템플릿 목록을 retry 위치부터 읽어 화면에 반영할 목록과 안내 문구를 만든다.
-async function loadTemplatePages(current, { page, append }) {
-  const result = await getAvailableTemplatePages(page, append ? current : [])
-  const merged = mergeLoadedPages(current, result, { append })
-  if (!result.error) return { merged, message: '' }
-  const reason = result.error.response?.data?.message ?? '결재선 템플릿을 모두 불러오지 못했습니다.'
-  const message = merged.stale
-    ? `${reason} 화면의 목록이 최신이 아닐 수 있습니다.`
-    : merged.items.length > 0 ? `${reason} 받은 ${merged.items.length}개만 표시합니다.` : reason
-  return { merged, message }
+// 상신 화면의 템플릿 선택 목록 안내 문구.
+function describeTemplateLoadFailure({ error, stale, count }) {
+  const reason = error.response?.data?.message ?? '결재선 템플릿을 모두 불러오지 못했습니다.'
+  if (stale) return `${reason} 화면의 목록이 최신이 아닐 수 있습니다.`
+  return count > 0 ? `${reason} 받은 ${count}개만 표시합니다.` : reason
 }
 
 function NewApprovalPage() {
@@ -51,14 +46,13 @@ function NewApprovalPage() {
   const [content, setContent] = useState('')
   const [approverIds, setApproverIds] = useState([])
   const [ccUserIds, setCcUserIds] = useState([])
-  const [templates, setTemplates] = useState([])
+  // 템플릿 목록은 화면 밖 로더가 관리한다. 응답은 반영 시점의 최신 목록에 합쳐진다(늦은 실패가 성공한 재시도를 되돌리지 않음).
+  const [templateLoader] = useState(() => createPagedListLoader(getAvailableTemplatePages, describeTemplateLoadFailure))
+  const [templateList, setTemplateList] = useState(() => templateLoader.getState())
+  const { items: templates, retry: templateRetry, message: templateError } = templateList
   const [templateSelection, setTemplateSelection] = useState(null)
   const [templateMembers, setTemplateMembers] = useState({ approvers: [], ccUsers: [] })
-  const [templateError, setTemplateError] = useState('')
-  // 템플릿 목록을 끝까지 받지 못했을 때 다시 불러올 위치({ page, append }). 모두 받았으면 null.
-  const [templateRetry, setTemplateRetry] = useState(null)
   const [isTemplateRetrying, setIsTemplateRetrying] = useState(false)
-  const templateLoadSeq = useRef(0)
   const [attachments, setAttachments] = useState([])
   const [pendingFiles, setPendingFiles] = useState([])
   const isCorrection = selectedType?.behaviorType === 'ATTENDANCE_CORRECTION'
@@ -86,30 +80,20 @@ function NewApprovalPage() {
   const [cancelableLeavesError, setCancelableLeavesError] = useState('')
   const leaveYear = isLeaveRequest && leaveStartDate ? Number(leaveStartDate.slice(0, 4)) : null
 
-  // 템플릿 목록을 읽어 화면에 반영한다. 뒤 페이지가 실패해도 받은 템플릿은 보여 주고, 실패한 페이지부터 다시 불러오게 한다.
-  // 나중에 시작한 요청만 반영해 늦게 도착한 이전 응답이 목록을 덮어쓰지 않게 한다.
-  const applyTemplateLoad = useCallback(({ requestId, merged, message }) => {
-    if (requestId !== templateLoadSeq.current) return
-    setTemplates(merged.items)
-    setTemplateRetry(merged.retry)
-    setTemplateError(message)
-  }, [])
-
-  const loadTemplates = useCallback((current, retry) => {
-    const requestId = ++templateLoadSeq.current
-    return loadTemplatePages(current, retry).then((loaded) => ({ ...loaded, requestId }))
-  }, [])
-
   useEffect(() => {
-    loadTemplates([], { page: 0, append: false }).then(applyTemplateLoad)
-    return () => { templateLoadSeq.current += 1 }
-  }, [loadTemplates, applyTemplateLoad])
+    const unsubscribe = templateLoader.subscribe(setTemplateList)
+    templateLoader.load({ page: 0, append: false })
+    return () => {
+      unsubscribe()
+      templateLoader.cancel()
+    }
+  }, [templateLoader])
 
   const retryTemplates = async () => {
     if (!templateRetry) return
     setIsTemplateRetrying(true)
     try {
-      applyTemplateLoad(await loadTemplates(templates, templateRetry))
+      await templateLoader.load(templateRetry)
     } finally {
       setIsTemplateRetrying(false)
     }
@@ -304,7 +288,7 @@ function NewApprovalPage() {
     } catch (error) {
       setFeedback(error.response?.data?.message ?? '템플릿을 적용하지 못했습니다.')
       // 템플릿 상태가 바뀌었을 수 있어 목록을 처음부터 다시 읽는다. 첫 페이지부터 실패하면 기존 목록을 유지하고 알린다.
-      loadTemplates(templates, { page: 0, append: false }).then(applyTemplateLoad)
+      templateLoader.load({ page: 0, append: false })
     }
   }
   const attachmentSize = attachments.reduce((sum, file) => sum + file.fileSize, 0)
