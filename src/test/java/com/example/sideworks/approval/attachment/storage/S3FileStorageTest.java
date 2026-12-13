@@ -21,7 +21,10 @@ import software.amazon.awssdk.services.s3.model.PutObjectResponse;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 import software.amazon.awssdk.services.s3.model.ServerSideEncryption;
 
+import org.springframework.web.multipart.MultipartFile;
+
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -84,6 +87,30 @@ class S3FileStorageTest {
 
         assertThatThrownBy(() -> storage.store(1L, new MockMultipartFile("files", "a.pdf", "application/pdf", new byte[]{1})))
                 .isInstanceOf(BusinessException.class);
+        verify(client, never()).deleteObject(any(DeleteObjectRequest.class));
+    }
+
+    @Test
+    void 정리_삭제가_실패해도_원래_저장_실패로_응답한다() {
+        when(client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenThrow(S3Exception.builder().statusCode(500).build());
+        when(client.deleteObject(any(DeleteObjectRequest.class)))
+                .thenThrow(SdkClientException.create("no credentials"));
+
+        assertThatThrownBy(() -> storage.store(1L, new MockMultipartFile("files", "a.pdf", "application/pdf", new byte[]{1})))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.ATTACHMENT_STORAGE_FAILED));
+        verify(client).deleteObject(any(DeleteObjectRequest.class));
+    }
+
+    @Test
+    void 원본을_읽지_못하면_S3를_호출하지_않는다() throws Exception {
+        MultipartFile file = mock(MultipartFile.class);
+        when(file.getSize()).thenReturn(1L);
+        when(file.getInputStream()).thenThrow(new IOException("closed"));
+
+        assertThatThrownBy(() -> storage.store(1L, file)).isInstanceOf(BusinessException.class);
+        verify(client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
         verify(client, never()).deleteObject(any(DeleteObjectRequest.class));
     }
 

@@ -133,7 +133,7 @@ crontab -e                     # 매일 04:00 KST(19:00 UTC)
 0 19 * * * cd /home/ec2-user/sideworks && ./deploy/backup-db.sh >> /home/ec2-user/sideworks-backup.log 2>&1
 ```
 
-첨부 원본은 S3에 있어 따로 백업하지 않습니다. 복원은 덤프를 받아 빈 DB에 적용합니다.
+스크립트는 덤프를 서버의 임시 파일에 끝까지 받은 뒤, mysqldump 종료 코드와 마지막 줄의 완료 표시(`-- Dump completed`)를 확인하고 나서만 업로드합니다. 덤프가 중간에 실패하면 S3에 파일을 남기지 않고 0이 아닌 코드로 끝납니다. 첨부 원본은 S3에 있어 따로 백업하지 않습니다. 복원은 덤프를 받아 빈 DB에 적용합니다.
 
 ```bash
 aws s3 cp s3://<버킷 이름>/db-backups/sideworks-<시각>.sql.gz - | gunzip \
@@ -158,6 +158,8 @@ docker compose pull && docker compose up -d --no-build --wait
 - 결재 승인 시 작성자 화면에 실시간 알림(SSE)이 오는지
 - `docker compose restart` 뒤 같은 결재와 첨부가 그대로 보이는지
 - `./deploy/backup-db.sh` 뒤 `db-backups/`에 파일 생성
+- 메모리 실측: 로그인·결재·첨부를 몇 번 실행한 뒤 `free -m`, `docker stats --no-stream`으로 컨테이너별 사용량과 스왑 사용을 확인합니다. 백엔드 `mem_limit 900m`은 힙(75%)에 메타스페이스·스레드 스택·직접 메모리가 더해진 값이라, 백엔드가 OOM으로 재시작하면(`docker compose ps`의 재시작 횟수, `docker inspect --format '{{.State.OOMKilled}}'`) 한도를 올리거나 `MaxRAMPercentage`를 낮춥니다.
+- HTTPS 실검증: 브라우저 주소창의 인증서 발급자(Let's Encrypt)와 만료일, 개발자 도구에서 `refreshToken` 쿠키의 `Secure`·`HttpOnly`, 응답의 `Strict-Transport-Security` 헤더
 
 ## 설정 값
 

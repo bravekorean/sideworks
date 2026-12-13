@@ -67,23 +67,40 @@ public class S3FileStorage implements FileStorage {
                 // UUID 키라 충돌하지 않지만, 같은 키가 있으면 덮어쓰지 않고 412로 실패하게 한다.
                 .ifNoneMatch("*")
                 .build();
-        try (InputStream input = file.getInputStream()) {
+        InputStream input;
+        try {
+            input = file.getInputStream();
+        } catch (IOException e) {
+            // S3를 호출하기 전이라 정리할 객체가 없다.
+            log.warn("Attachment upload source could not be read. reason={}", e.getMessage());
+            throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
+        }
+        try (input) {
             client.putObject(request, RequestBody.fromInputStream(input, file.getSize()));
             return new StoredFile(storageKey);
         } catch (S3Exception e) {
             log.warn("Attachment S3 upload failed. status={} code={}", e.statusCode(), e.awsErrorDetails() == null ? null : e.awsErrorDetails().errorCode());
-            // 412는 같은 키의 기존 객체가 있다는 뜻이라 지우지 않는다.
+            // 412는 이 키에 다른 쓰기로 만든 객체가 이미 있다는 뜻이다. 이번 호출이 만든 객체가 아니므로 지우지 않는다.
             if (e.statusCode() != 412) {
-                delete(storageKey);
+                discardPossiblyStored(storageKey);
             }
             throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
         } catch (IOException | SdkException e) {
-            // 자격 증명 없음(인스턴스 메타데이터 홉 제한 등)·연결 실패가 여기로 온다. 원인을 운영 로그로 확인할 수 있게 남긴다.
+            // 자격 증명 없음(인스턴스 메타데이터 홉 제한 등)·연결 실패·시간 초과가 여기로 온다.
             log.warn("Attachment S3 upload failed. reason={}", e.getMessage());
-            // SDK 재시도 중 앞선 시도가 저장됐을 수 있다. DB에 남지 않는 키이므로 지워 둔다.
-            delete(storageKey);
+            discardPossiblyStored(storageKey);
             throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
         }
+    }
+
+    /**
+     * 실패한 업로드의 키에 객체가 남았을 수 있으면 지운다. SDK 재시도의 마지막 응답이 오류여도 앞선 시도가 저장됐을 수 있다.
+     * 지워도 안전한 이유: 키는 이 호출에서 만든 새 UUID이고, 호출자는 저장이 성공해야 DB 행을 만든다. 그래서 이 키를 참조하는 행이 없고
+     * 이 키에 쓰는 다른 호출도 없다. 삭제 실패(자격 증명 없음 등)는 경고만 남기고, 원래 실패를 그대로 응답한다.
+     * 남는 위험: 시간 초과로 끊긴 PUT을 S3가 이 삭제보다 늦게 완료하면 고아 객체가 남는다. DB 참조가 없어 내려받을 경로가 없고 비용만 든다.
+     */
+    private void discardPossiblyStored(String storageKey) {
+        delete(storageKey);
     }
 
     @Override
