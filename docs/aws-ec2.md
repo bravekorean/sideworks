@@ -97,6 +97,7 @@ MYSQL_ROOT_PASSWORD=$(secret)
 JWT_SECRET=$(secret)
 SIDEWORKS_DEMO_PASSWORD=$(openssl rand -hex 12)
 SIDEWORKS_ADMIN_PASSWORD=$(openssl rand -hex 16)
+SIDEWORKS_HR_PASSWORD=$(openssl rand -hex 16)
 EOF
 chmod 600 .env
 ```
@@ -110,7 +111,7 @@ docker compose pull
 docker compose up -d --no-build --wait
 docker compose ps
 ./deploy/seed-accounts.sh
-grep -E '^SIDEWORKS_(DEMO|ADMIN)_PASSWORD=' .env   # 로그인 비밀번호 확인
+grep -E '^SIDEWORKS_(DEMO|ADMIN|HR)_PASSWORD=' .env   # 로그인 비밀번호 확인
 ```
 
 `seed-accounts.sh`는 아래 계정을 추가합니다. 최고 관리자는 API로 만들 수 없어 DB에 직접 넣습니다.
@@ -119,9 +120,9 @@ grep -E '^SIDEWORKS_(DEMO|ADMIN)_PASSWORD=' .env   # 로그인 비밀번호 확�
 | --- | --- | --- |
 | `demo-writer`, `demo-approver`, `demo-delegate` | USER | `SIDEWORKS_DEMO_PASSWORD` |
 | `sideworks-admin` | SUPER_ADMIN(역할 부여 포함 전체 관리) | `SIDEWORKS_ADMIN_PASSWORD` |
-| `sideworks-hr` | HR_MANAGER(사용자·부서·직급, 근태 관리) | `SIDEWORKS_ADMIN_PASSWORD` |
+| `sideworks-hr` | HR_MANAGER(사용자·부서·직급, 근태 관리) | `SIDEWORKS_HR_PASSWORD` |
 
-관리자 두 계정은 `SIDEWORKS_ADMIN_PASSWORD`가 있을 때만 만듭니다. 이미 있는 계정의 비밀번호는 바꾸지 않습니다. 다른 사용자는 관리자 화면에서 만듭니다.
+관리자 계정은 각자의 비밀번호 변수가 있을 때만 만듭니다. 권한이 달라 두 관리자와 데모 계정은 비밀번호를 공유할 수 없고, 같으면 스크립트가 DB에 쓰기 전에 멈춥니다. 첫 로그인 뒤 비밀번호를 바꾸고, `.env`의 초기값은 지워도 됩니다. 이미 있는 계정의 비밀번호는 바꾸지 않습니다. 다른 사용자는 관리자 화면에서 만듭니다.
 
 Caddy가 처음 기동할 때 인증서를 발급합니다. 발급 실패는 `docker compose logs caddy`로 확인합니다. 80 포트가 막혀 있으면 HTTP-01 검증이 실패합니다.
 
@@ -157,7 +158,8 @@ docker compose pull && docker compose up -d --no-build --wait
 - 품의서에 파일 첨부·상신·내려받기, S3 콘솔에서 `approval-attachments/` 아래 객체 확인
 - 결재 승인 시 작성자 화면에 실시간 알림(SSE)이 오는지
 - `docker compose restart` 뒤 같은 결재와 첨부가 그대로 보이는지
-- `./deploy/backup-db.sh` 뒤 `db-backups/`에 파일 생성
+- `./deploy/backup-db.sh` 뒤 `db-backups/`에 파일 생성, 그 파일을 새 볼륨에 복원해 로그인·결재 조회가 되는지
+- 첨부 업로드가 500이면 `docker compose logs backend`에서 `Attachment S3 upload failed`를 찾습니다. `SdkClientException`이면 대개 자격 증명 문제로, 메타데이터 홉 제한 2와 IAM 역할 연결을 확인합니다. `status=403`이면 IAM 정책의 버킷 이름·접두사를 확인합니다. 로그에는 키 노출을 막으려고 예외 메시지 대신 예외 클래스와 상태 코드만 남깁니다.
 - 메모리 실측: 로그인·결재·첨부를 몇 번 실행한 뒤 `free -m`, `docker stats --no-stream`으로 컨테이너별 사용량과 스왑 사용을 확인합니다. 백엔드 `mem_limit 900m`은 힙(75%)에 메타스페이스·스레드 스택·직접 메모리가 더해진 값이라, 백엔드가 OOM으로 재시작하면(`docker compose ps`의 재시작 횟수, `docker inspect --format '{{.State.OOMKilled}}'`) 한도를 올리거나 `MaxRAMPercentage`를 낮춥니다.
 - HTTPS 실검증: 브라우저 주소창의 인증서 발급자(Let's Encrypt)와 만료일, 개발자 도구에서 `refreshToken` 쿠키의 `Secure`·`HttpOnly`, 응답의 `Strict-Transport-Security` 헤더
 

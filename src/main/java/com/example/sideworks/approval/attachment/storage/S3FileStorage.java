@@ -72,7 +72,7 @@ public class S3FileStorage implements FileStorage {
             input = file.getInputStream();
         } catch (IOException e) {
             // S3를 호출하기 전이라 정리할 객체가 없다.
-            log.warn("Attachment upload source could not be read. reason={}", e.getMessage());
+            log.warn("Attachment upload source could not be read. exception={}", describe(e));
             throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
         }
         try (input) {
@@ -87,7 +87,8 @@ public class S3FileStorage implements FileStorage {
             throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
         } catch (IOException | SdkException e) {
             // 자격 증명 없음(인스턴스 메타데이터 홉 제한 등)·연결 실패·시간 초과가 여기로 온다.
-            log.warn("Attachment S3 upload failed. reason={}", e.getMessage());
+            // 예외 메시지에는 버킷·객체 키가 들어갈 수 있어 남기지 않고, 원인 사슬의 클래스 이름만 남긴다.
+            log.warn("Attachment S3 upload failed. exception={}", describe(e));
             discardPossiblyStored(storageKey);
             throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
         }
@@ -119,7 +120,7 @@ public class S3FileStorage implements FileStorage {
             log.warn("Attachment S3 head failed. status={}", e.statusCode());
             throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
         } catch (SdkException e) {
-            log.warn("Attachment S3 head failed. reason={}", e.getMessage());
+            log.warn("Attachment S3 head failed. exception={}", describe(e));
             throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
         }
     }
@@ -130,8 +131,23 @@ public class S3FileStorage implements FileStorage {
             // S3 DeleteObject는 없는 키에도 성공으로 답한다.
             client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(objectKey(storageKey)).build());
         } catch (SdkException e) {
-            log.warn("Attachment S3 object deletion failed. storageKeyHash={}", storageKey.hashCode());
+            log.warn("Attachment S3 object deletion failed. storageKeyHash={} exception={}", storageKey.hashCode(), describe(e));
         }
+    }
+
+    /** 로그용 예외 요약. 메시지(버킷·객체 키가 들어갈 수 있음) 없이 원인 사슬의 클래스 이름만 이어 붙인다. */
+    static String describe(Throwable error) {
+        StringBuilder chain = new StringBuilder();
+        for (Throwable current = error; current != null && chain.length() < 300; current = current.getCause()) {
+            if (!chain.isEmpty()) {
+                chain.append(" <- ");
+            }
+            chain.append(current.getClass().getSimpleName());
+            if (current.getCause() == current) {
+                break;
+            }
+        }
+        return chain.toString();
     }
 
     private static String objectKey(String storageKey) {

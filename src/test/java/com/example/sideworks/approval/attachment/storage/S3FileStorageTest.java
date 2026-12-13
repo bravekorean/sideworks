@@ -3,8 +3,16 @@ package com.example.sideworks.approval.attachment.storage;
 import com.example.sideworks.common.exception.BusinessException;
 import com.example.sideworks.common.exception.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.ResourceRegion;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpRange;
+import org.springframework.http.MediaType;
+import org.springframework.http.converter.ResourceRegionHttpMessageConverter;
+import org.springframework.mock.http.MockHttpOutputMessage;
 import org.springframework.mock.web.MockMultipartFile;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.exception.SdkClientException;
@@ -132,6 +140,38 @@ class S3FileStorageTest {
         ArgumentCaptor<HeadObjectRequest> head = ArgumentCaptor.forClass(HeadObjectRequest.class);
         verify(client).headObject(head.capture());
         assertThat(head.getValue().key()).isEqualTo("approval-attachments/" + key);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"'bytes=2-4', 'DF-'", "'bytes=-4', 'test'", "'bytes=0-0', '%'"})
+    void Range_요청은_요청한_구간의_바이트만_응답한다(String range, String expected) throws Exception {
+        String key = "3/123e4567-e89b-12d3-a456-426614174000";
+        byte[] bytes = "%PDF-test".getBytes();
+        when(client.headObject(any(HeadObjectRequest.class)))
+                .thenReturn(HeadObjectResponse.builder().contentLength((long) bytes.length).build());
+        when(client.getObject(any(GetObjectRequest.class)))
+                .thenAnswer(invocation -> new ResponseInputStream<>(GetObjectResponse.builder().build(),
+                        AbortableInputStream.create(new ByteArrayInputStream(bytes))));
+        Resource resource = storage.load(key);
+        ResourceRegion region = HttpRange.parseRanges(range).get(0).toResourceRegion(resource);
+        MockHttpOutputMessage output = new MockHttpOutputMessage();
+
+        new ResourceRegionHttpMessageConverter().write(region, MediaType.APPLICATION_OCTET_STREAM, output);
+
+        assertThat(output.getBodyAsString()).isEqualTo(expected);
+        assertThat(output.getHeaders().getFirst(HttpHeaders.CONTENT_RANGE)).endsWith("/" + bytes.length);
+    }
+
+    @Test
+    void 로그용_예외_요약에는_메시지가_들어가지_않는다() {
+        Throwable error = SdkClientException.builder()
+                .message("bucket sideworks-attachments key approval-attachments/1/abc")
+                .cause(new IOException("approval-attachments/1/abc"))
+                .build();
+
+        assertThat(S3FileStorage.describe(error))
+                .isEqualTo("SdkClientException <- IOException")
+                .doesNotContain("approval-attachments");
     }
 
     @Test
