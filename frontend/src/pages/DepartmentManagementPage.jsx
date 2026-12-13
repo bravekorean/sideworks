@@ -182,9 +182,13 @@ function DepartmentManagementPage() {
     const parentDepartmentId = formData.get('parentDepartmentId')
       ? Number(formData.get('parentDepartmentId'))
       : null
+    // 새 부서에는 아직 부서원이 없어 부서장을 지정할 수 없다(서버는 그 부서 소속만 허용한다).
     const managerUserId = formData.get('managerUserId')
       ? Number(formData.get('managerUserId'))
       : null
+    const managerChanged =
+      dialogMode === 'edit' &&
+      managerUserId !== (selectedDepartment?.managerUserId ?? null)
 
     try {
       setIsSubmitting(true)
@@ -201,7 +205,9 @@ function DepartmentManagementPage() {
           parentDepartmentId,
         )
       }
-      await updateDepartmentManager(departmentId, managerUserId)
+      if (managerChanged) {
+        await updateDepartmentManager(departmentId, managerUserId)
+      }
       setDialogMode(null)
       setSelectedDepartmentId(departmentId)
       await loadManagementData()
@@ -236,8 +242,11 @@ function DepartmentManagementPage() {
     enrichedDepartments.find(
       (item) => item.departmentId === selectedDepartment?.parentDepartmentId,
     )?.departmentName ?? '최상위 부서'
+  // 부서장은 그 부서에 배치된 재직자만 될 수 있다.
   const managerCandidates = users.filter(
-    (user) => user.status === 'ACTIVE',
+    (user) =>
+      user.status === 'ACTIVE' &&
+      user.departmentId === selectedDepartment?.departmentId,
   )
 
   return (
@@ -292,7 +301,11 @@ function DepartmentManagementPage() {
           <div className="management-form">
             <label className="form-field"><span>부서명</span><input defaultValue={dialogMode === 'edit' ? selectedDepartment?.departmentName : ''} name="departmentName" placeholder="부서명을 입력하세요." required /></label>
             <label className="form-field"><span>상위 부서</span><select defaultValue={dialogMode === 'edit' ? (selectedDepartment?.parentDepartmentId ?? '') : ''} name="parentDepartmentId"><option value="">최상위 부서</option>{departments.filter((item) => item.departmentId !== selectedDepartment?.departmentId && item.status === 'ACTIVE').map((department) => <option key={department.departmentId} value={department.departmentId}>{department.departmentName}</option>)}</select></label>
-            <label className="form-field"><span>부서장</span><select defaultValue={dialogMode === 'edit' ? (selectedDepartment?.managerUserId ?? '') : ''} name="managerUserId"><option value="">미지정</option>{managerCandidates.map((user) => <option key={user.userId} value={user.userId}>{user.userName} · {user.loginId}</option>)}</select></label>
+            {dialogMode === 'edit' ? (
+              <label className="form-field"><span>부서장</span><select defaultValue={selectedDepartment?.managerUserId ?? ''} name="managerUserId"><option value="">미지정</option>{managerCandidates.map((user) => <option key={user.userId} value={user.userId}>{user.userName} · {user.loginId}</option>)}</select>{managerCandidates.length === 0 ? <small>이 부서에 배치된 재직자가 없습니다. 사용자 관리에서 부서원을 배치한 뒤 지정하세요.</small> : null}</label>
+            ) : (
+              <div className="form-field"><span>부서장</span><small>부서를 만들고 사용자 관리에서 부서원을 배치한 뒤, 수정에서 지정합니다.</small></div>
+            )}
           </div>
           <p aria-live="polite" className="create-user-feedback">{feedback}</p>
           <footer className="decision-dialog__actions"><button disabled={isSubmitting} onClick={() => setDialogMode(null)} type="button">취소</button><button className="dialog-confirm" disabled={isSubmitting} type="submit">{isSubmitting ? '저장 중...' : dialogMode === 'create' ? '생성하기' : '저장하기'}</button></footer>
