@@ -113,7 +113,15 @@ docker compose ps
 grep -E '^SIDEWORKS_(DEMO|ADMIN)_PASSWORD=' .env   # 로그인 비밀번호 확인
 ```
 
-`seed-accounts.sh`는 데모 계정 `demo-writer`, `demo-approver`, `demo-delegate`와 최고 관리자 `sideworks-admin`을 추가합니다. 최고 관리자는 API로 만들 수 없어 DB에 직접 넣습니다. 이미 있는 계정의 비밀번호는 바꾸지 않습니다. 다른 사용자는 관리자 화면에서 만듭니다.
+`seed-accounts.sh`는 아래 계정을 추가합니다. 최고 관리자는 API로 만들 수 없어 DB에 직접 넣습니다.
+
+| 계정 | 역할 | 비밀번호 |
+| --- | --- | --- |
+| `demo-writer`, `demo-approver`, `demo-delegate` | USER | `SIDEWORKS_DEMO_PASSWORD` |
+| `sideworks-admin` | SUPER_ADMIN(역할 부여 포함 전체 관리) | `SIDEWORKS_ADMIN_PASSWORD` |
+| `sideworks-hr` | HR_MANAGER(사용자·부서·직급, 근태 관리) | `SIDEWORKS_ADMIN_PASSWORD` |
+
+관리자 두 계정은 `SIDEWORKS_ADMIN_PASSWORD`가 있을 때만 만듭니다. 이미 있는 계정의 비밀번호는 바꾸지 않습니다. 다른 사용자는 관리자 화면에서 만듭니다.
 
 Caddy가 처음 기동할 때 인증서를 발급합니다. 발급 실패는 `docker compose logs caddy`로 확인합니다. 80 포트가 막혀 있으면 HTTP-01 검증이 실패합니다.
 

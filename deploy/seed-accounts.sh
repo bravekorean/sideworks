@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # EC2(Linux)용 계정 추가. deploy/seed-demo.ps1과 같은 데모 계정 3개를 넣고,
-# SIDEWORKS_ADMIN_PASSWORD가 있으면 최고 관리자 sideworks-admin도 넣는다(SUPER_ADMIN은 API로 만들 수 없다).
+# SIDEWORKS_ADMIN_PASSWORD가 있으면 역할별 관리자 계정도 넣는다.
+#   sideworks-admin: SUPER_ADMIN(API로 만들 수 없어 DB에 직접 넣는다)
+#   sideworks-hr:    HR_MANAGER(사용자·부서·직급 관리, 근태 관리)
 # 이미 있는 계정의 비밀번호는 바꾸지 않는다.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -34,7 +36,8 @@ if [[ -n "$admin_password" ]]; then
     echo 'SIDEWORKS_ADMIN_PASSWORD must be 16-64 letters or digits.' >&2
     exit 1
   fi
-  rows+=("('sideworks-admin', '$(hash_password sideworks-admin "$admin_password")', '관리자', 'sideworks-admin', '2020-01-01', 'SUPER_ADMIN', 'ACTIVE', NOW(6), NOW(6))")
+  rows+=("('sideworks-admin', '$(hash_password sideworks-admin "$admin_password")', '최고 관리자', 'sideworks-admin', '2020-01-01', 'SUPER_ADMIN', 'ACTIVE', NOW(6), NOW(6))")
+  rows+=("('sideworks-hr', '$(hash_password sideworks-hr "$admin_password")', '인사 관리자', 'sideworks-hr', '2020-01-01', 'HR_MANAGER', 'ACTIVE', NOW(6), NOW(6))")
 fi
 
 joined="$(IFS=,; printf '%s' "${rows[*]}")"
@@ -43,4 +46,4 @@ VALUES ${joined} AS seed
 ON DUPLICATE KEY UPDATE hire_date = IF(usertbl.hire_date IS NULL, seed.hire_date, usertbl.hire_date);"
 
 printf '%s\n' "$sql" | docker compose exec -T db sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql --default-character-set=utf8mb4 -u "$MYSQL_USER" "$MYSQL_DATABASE"'
-echo "Accounts available: demo-writer, demo-approver, demo-delegate${admin_password:+, sideworks-admin}"
+echo "Accounts available: demo-writer, demo-approver, demo-delegate${admin_password:+, sideworks-admin, sideworks-hr}"
