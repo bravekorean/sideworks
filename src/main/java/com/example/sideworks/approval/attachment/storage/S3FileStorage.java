@@ -1,0 +1,167 @@
+package com.example.sideworks.approval.attachment.storage;
+
+import com.example.sideworks.common.exception.BusinessException;
+import com.example.sideworks.common.exception.ErrorCode;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.AbstractResource;
+import org.springframework.core.io.Resource;
+import org.springframework.web.multipart.MultipartFile;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.ServerSideEncryption;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+/**
+ * 운영 첨부 저장소. 비공개 버킷에 SSE-S3로 저장하고, 자격 증명은 SDK 기본 공급자(EC2 IAM 역할)에서 얻는다.
+ * DB의 storage_key는 로컬 저장소와 같은 형식(`{approvalId}/{UUID}`, `unbound/{UUID}`)이고, 객체 키는 그 앞에 고정 접두사를 붙인다.
+ * IAM 정책을 이 접두사로 좁히기 위해서다.
+ */
+@Slf4j
+public class S3FileStorage implements FileStorage {
+
+    static final String KEY_PREFIX = "approval-attachments/";
+    private static final String UNBOUND_PREFIX = "unbound/";
+    private static final Pattern STORAGE_KEY = Pattern.compile("^(unbound|[1-9][0-9]*)/[0-9a-f-]{36}$");
+
+    private final S3Client client;
+    private final String bucket;
+
+    public S3FileStorage(S3Client client, String bucket) {
+        if (bucket == null || bucket.isBlank()) {
+            throw new IllegalArgumentException("app.attachment.s3.bucket is required when storage-type=s3");
+        }
+        this.client = client;
+        this.bucket = bucket;
+    }
+
+    @Override
+    public StoredFile store(Long approvalId, MultipartFile file) {
+        return write(approvalId + "/" + UUID.randomUUID(), file);
+    }
+
+    @Override
+    public StoredFile storeUnbound(MultipartFile file) {
+        return write(UNBOUND_PREFIX + UUID.randomUUID(), file);
+    }
+
+    private StoredFile write(String storageKey, MultipartFile file) {
+        PutObjectRequest request = PutObjectRequest.builder()
+                .bucket(bucket)
+                .key(objectKey(storageKey))
+                // 원본 형식은 DB 메타데이터로 응답한다. 객체는 내려받기 전용으로 둔다.
+                .contentType("application/octet-stream")
+                .contentLength(file.getSize())
+                .serverSideEncryption(ServerSideEncryption.AES256)
+                // UUID 키라 충돌하지 않지만, 같은 키가 있으면 덮어쓰지 않고 412로 실패하게 한다.
+                .ifNoneMatch("*")
+                .build();
+        try (InputStream input = file.getInputStream()) {
+            client.putObject(request, RequestBody.fromInputStream(input, file.getSize()));
+            return new StoredFile(storageKey);
+        } catch (S3Exception e) {
+            log.warn("Attachment S3 upload failed. status={} code={}", e.statusCode(), e.awsErrorDetails() == null ? null : e.awsErrorDetails().errorCode());
+            // 412는 같은 키의 기존 객체가 있다는 뜻이라 지우지 않는다.
+            if (e.statusCode() != 412) {
+                delete(storageKey);
+            }
+            throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
+        } catch (IOException | SdkException e) {
+            // 자격 증명 없음(인스턴스 메타데이터 홉 제한 등)·연결 실패가 여기로 온다. 원인을 운영 로그로 확인할 수 있게 남긴다.
+            log.warn("Attachment S3 upload failed. reason={}", e.getMessage());
+            // SDK 재시도 중 앞선 시도가 저장됐을 수 있다. DB에 남지 않는 키이므로 지워 둔다.
+            delete(storageKey);
+            throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
+        }
+    }
+
+    @Override
+    public Resource load(String storageKey) {
+        String key = objectKey(storageKey);
+        try {
+            HeadObjectResponse head = client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build());
+            return new S3ObjectResource(client, bucket, key, head.contentLength());
+        } catch (NoSuchKeyException e) {
+            throw new BusinessException(ErrorCode.ATTACHMENT_NOT_FOUND);
+        } catch (S3Exception e) {
+            // HEAD 응답은 본문이 없어 없는 키가 NoSuchKey가 아니라 상태 코드 404로만 온다.
+            if (e.statusCode() == 404) {
+                throw new BusinessException(ErrorCode.ATTACHMENT_NOT_FOUND);
+            }
+            log.warn("Attachment S3 head failed. status={}", e.statusCode());
+            throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
+        } catch (SdkException e) {
+            log.warn("Attachment S3 head failed. reason={}", e.getMessage());
+            throw new BusinessException(ErrorCode.ATTACHMENT_STORAGE_FAILED);
+        }
+    }
+
+    @Override
+    public void delete(String storageKey) {
+        try {
+            // S3 DeleteObject는 없는 키에도 성공으로 답한다.
+            client.deleteObject(DeleteObjectRequest.builder().bucket(bucket).key(objectKey(storageKey)).build());
+        } catch (SdkException e) {
+            log.warn("Attachment S3 object deletion failed. storageKeyHash={}", storageKey.hashCode());
+        }
+    }
+
+    private static String objectKey(String storageKey) {
+        if (storageKey == null || !STORAGE_KEY.matcher(storageKey).matches()) {
+            throw new BusinessException(ErrorCode.ATTACHMENT_NOT_FOUND);
+        }
+        return KEY_PREFIX + storageKey;
+    }
+
+    /** 읽을 때마다 GetObject를 새로 연다. Range 요청처럼 여러 번 읽어도 동작한다. */
+    static final class S3ObjectResource extends AbstractResource {
+
+        private final S3Client client;
+        private final String bucket;
+        private final String key;
+        private final long contentLength;
+
+        S3ObjectResource(S3Client client, String bucket, String key, long contentLength) {
+            this.client = client;
+            this.bucket = bucket;
+            this.key = key;
+            this.contentLength = contentLength;
+        }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            try {
+                return client.getObject(GetObjectRequest.builder().bucket(bucket).key(key).build());
+            } catch (SdkException e) {
+                throw new IOException("S3 get failed", e);
+            }
+        }
+
+        @Override
+        public boolean exists() {
+            return true;
+        }
+
+        @Override
+        public long contentLength() {
+            return contentLength;
+        }
+
+        @Override
+        public String getDescription() {
+            // 키를 로그·오류 메시지에 남기지 않는다.
+            return "S3 attachment object";
+        }
+    }
+}

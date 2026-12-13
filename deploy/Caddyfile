@@ -1,0 +1,5 @@
+# HTTPS 종단. 인증서는 Let's Encrypt로 자동 발급·갱신되고 caddy-data 볼륨에 보관된다.
+# SSE(text/event-stream) 응답은 Caddy가 버퍼링 없이 바로 흘려보낸다.
+{$SIDEWORKS_DOMAIN} {
+	reverse_proxy frontend:80
+}

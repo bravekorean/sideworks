@@ -62,6 +62,7 @@ AGENTS.md
 # local project documentation
 docs/*
 !/docs/laptop-compose.md
+!/docs/aws-ec2.md
 
 # logs
 /logs/

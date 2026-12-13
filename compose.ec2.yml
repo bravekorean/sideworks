@@ -1,0 +1,46 @@
+# EC2 운영 오버레이. compose.yml(서비스 정의) + compose.ghcr.yml(GHCR 이미지) 위에 얹는다.
+# .env에 COMPOSE_FILE=compose.yml:compose.ghcr.yml:compose.ec2.yml을 두면 `docker compose`만으로 세 파일을 함께 쓴다.
+# 절차: docs/aws-ec2.md
+services:
+  db:
+    restart: unless-stopped
+
+  backend:
+    restart: unless-stopped
+    environment:
+      # 첨부는 S3에 저장한다. 자격 증명은 EC2 IAM 역할에서 얻고 액세스 키를 두지 않는다.
+      ATTACHMENT_STORAGE_TYPE: s3
+      ATTACHMENT_S3_BUCKET: ${ATTACHMENT_S3_BUCKET:?Set ATTACHMENT_S3_BUCKET in .env}
+      ATTACHMENT_S3_REGION: ${ATTACHMENT_S3_REGION:-ap-northeast-2}
+      APP_CORS_ALLOWED_ORIGINS: https://${SIDEWORKS_DOMAIN:?Set SIDEWORKS_DOMAIN in .env}
+      APP_COOKIE_SECURE: 'true'
+      # t3.small(2GB)에서 MySQL·Caddy와 메모리를 나눈다. 힙은 컨테이너 한도의 75%.
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=75
+    mem_limit: 900m
+    volumes: !reset []
+
+  frontend:
+    restart: unless-stopped
+    # 외부 공개는 Caddy만 한다.
+    ports: !reset []
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      SIDEWORKS_DOMAIN: ${SIDEWORKS_DOMAIN:?Set SIDEWORKS_DOMAIN in .env}
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+
+volumes:
+  caddy-data:
+  caddy-config:
